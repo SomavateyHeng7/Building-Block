@@ -79,7 +79,9 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `dialogs/SearchDialog.tsx` | Find (Ctrl/⌘+F) across tabs and internal designs |
 | `canvas/canvasFocus.ts` | `goTo`: open a view, select an item and ask the canvas to zoom to it |
 | `shared/exportRendering.ts` | `useRenderEverything`: mounts off-screen nodes while an export pictures the canvas |
-| `canvas/edges/ConnectionEdge.tsx` | A connection line: right-angled, curved or straight, with the dot that bends it and the on-line caption editor |
+| `canvas/edges/ConnectionEdge.tsx` | A connection line: right-angled, curved or straight, routed around components, with the bars that move its runs (or the dot that bends it) and the on-line caption editor |
+| `canvas/edges/ConnectionPreview.tsx` | The line drawn while dragging out a new connection, shaped like the one it becomes |
+| `canvas/edges/splice.ts` | Dropping a component on a line: which line it would go in, while dragging |
 | `canvas/edges/edgeEditing.ts` | Which connection's caption is being typed on the canvas |
 | `canvas/Canvas.tsx` | React Flow canvas: changes → store, drops, connections, snapping drags and resizes to other boxes, 1 px nudges, the draw.io grid, empty state |
 | `canvas/PixelGuides.tsx` | Alignment guides, px gaps and the position/size readout while dragging or resizing; Alt + hover measuring (`useGuides`) |
@@ -120,6 +122,8 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/layout/guides.ts` | Pixel guides: snapping moves and resizes to other boxes (including same width/height), alignment lines, gaps to neighbours, distances between two boxes |
 | `diagram/features/levelTools.ts` | L0 landscape summary, L1 connection suggestions, protocol chips, last protocol and async protocols, L2 neighbours and "Connected at L1" context |
 | `diagram/layout/layout.ts` | Nesting, insets, minimum sizes, arrange, tidy, fit, nudge, re-parenting ([layout](08-layout-and-containers.md)) |
+| `diagram/layout/avoid.ts` | Routing a line around the components in its way (grid search), and testing a path against boxes |
+| `diagram/layout/runs.ts` | The straight runs of a right-angled line: reading its corners, which runs can move, moving them |
 | `diagram/layout/flowAdapter.ts` | Our nodes/edges ↔ React Flow's; undo keys; connection captions; line geometry (`connectionPath`); change marks |
 | `diagram/features/search.ts` | Finding components, containers, connections and sequence steps across the diagram; highlighting matches |
 | `diagram/export/export.ts` | Rendering pictures, PDF, SVG, CSV rows, export titles ([export](10-export.md)) |

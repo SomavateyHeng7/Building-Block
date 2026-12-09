@@ -214,6 +214,8 @@ function parseNode(
 
 /** The most a connection can be numbered. */
 export const MAX_STEP = 9999;
+/** The most moved runs kept for one connection: a right-angled line has a handful. */
+const MAX_RUNS = 32;
 
 /** A text box keeps its text as written (line breaks too) and only a font size, alignment and weight. */
 function parseTextData(data: Record<string, unknown>, label: string): TextNodeData {
@@ -268,6 +270,10 @@ function parseEdges(raw: unknown, nodes: DiagramNode[], name: string, fixes: str
     if (step !== undefined && Number.isInteger(step) && step >= 1 && step <= MAX_STEP) edge.step = step;
     if (bend?.x !== undefined && bend.y !== undefined && (bend.x || bend.y)) {
       edge.bend = { x: clamp(bend.x, MAX_COORDINATE), y: clamp(bend.y, MAX_COORDINATE) };
+    }
+    if (Array.isArray(item.runs)) {
+      const runs = item.runs.slice(0, MAX_RUNS).map((value) => Math.round(clamp(finite(value) ?? 0, MAX_COORDINATE)));
+      if (runs.some((value) => value)) edge.runs = runs;
     }
     for (const key of ["label", "protocol", "description"] as const) {
       const value = text(item[key])?.trim();

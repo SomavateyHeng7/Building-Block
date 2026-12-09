@@ -177,6 +177,7 @@ never have their own `detail`. Absent until something is drawn in it, and remove
 | `style` | `solid` or `dashed` (dashed is the usual convention for asynchronous calls). | `solid` |
 | `shape` | `step` (right angles), `curved` or `straight`. | `step` |
 | `bend` | `{ x, y }`: how far the line's middle is moved from where it's drawn by default, in canvas pixels. **Relative**, so the bend survives moving either component. Absent or `0,0` means no bend. | absent |
+| `runs` | Numbers: how far each movable run of a right-angled (or routed) line is moved across itself, in canvas pixels, in order along the line (first and last runs excluded). **Relative**, like `bend`, which it replaces on the line. | absent |
 
 ## Example file
 
@@ -305,6 +306,7 @@ throws `DiagramFileError`, whose message is shown to the user.
 | Connection not joining two different, existing components (a text box doesn't count); duplicate id; missing id | Dropped. | "skipped N connections that didn't join two components" |
 | `edges` present but not an array | All dropped. | "skipped connections that couldn't be read" |
 | Connection `shape` not in the list, or `bend` without two numbers | Dropped (defaults apply); a `bend` is capped at ±100,000. | — |
+| Connection `runs` not a list, or all zero | Dropped. Values that aren't numbers become 0; each is rounded and capped at ±100,000; at most 32 are kept. | — |
 | `detail` that isn't an object | Ignored. | "skipped the internal design of X, which couldn't be read" |
 | `detail` nested inside a `detail` | Removed (one level deep). | "removed N internal designs nested inside an internal design" |
 | Empty `detail` | Removed. | — |

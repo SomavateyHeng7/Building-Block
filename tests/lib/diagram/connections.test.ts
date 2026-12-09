@@ -75,6 +75,20 @@ describe("reading connections from a file", () => {
     expect(fixes).toContain('"One": skipped 5 connections that didn\'t join two different boxes.');
   });
 
+  it("keeps a line's moved runs as whole pixels, and leaves out runs that move nothing", () => {
+    const { diagram } = parseDiagram(
+      fileWith([block("a"), block("b", 300)], [
+        { id: "e1", source: "a", target: "b", runs: [10.4, "x", -3e6] },
+        { id: "e2", source: "a", target: "b", runs: [0, 0] },
+        { id: "e3", source: "a", target: "b", runs: "nope" },
+      ]),
+    );
+    const edges = diagram.sections[0].edges!;
+    expect(edges[0].runs).toEqual([10, 0, -100000]);
+    expect(edges[1].runs).toBeUndefined();
+    expect(edges[2].runs).toBeUndefined();
+  });
+
   it("ignores unknown values for sides, direction and line style", () => {
     const edges = [{ id: "e", source: "a", target: "b", sourceSide: "middle", direction: "up", style: "wavy" }];
     const { diagram } = parseDiagram(fileWith([block("a"), block("b")], edges));
@@ -98,7 +112,7 @@ describe("connections in the editor", () => {
     const id = store().addConnection({ source: a, target: b, sourceSide: "right", targetSide: "left" });
     expect(id).not.toBeNull();
     // Drawn on the facing sides, so it follows the components.
-    expect(active().edges).toEqual([{ id, source: a, target: b, sourceSide: "right", targetSide: "left", autoSides: true }]);
+    expect(active().edges).toEqual([{ id, source: a, target: b, sourceSide: "right", targetSide: "left", autoSides: true, shape: "curved" }]);
     expect(store().selectedEdgeId).toBe(id);
     expect(store().selectedNodeIds).toEqual([]);
   });
@@ -108,7 +122,7 @@ describe("connections in the editor", () => {
     const container = store().selectedNodeIds[0];
     const id = store().addConnection({ source: a, target: container, sourceSide: "bottom", targetSide: "top" });
     expect(id).not.toBeNull();
-    expect(active().edges).toEqual([{ id, source: a, target: container, sourceSide: "bottom", targetSide: "top", autoSides: true }]);
+    expect(active().edges).toEqual([{ id, source: a, target: container, sourceSide: "bottom", targetSide: "top", autoSides: true, shape: "curved" }]);
   });
 
   it("drops a container's connections when the container is deleted, keeping its components'", () => {
@@ -124,7 +138,7 @@ describe("connections in the editor", () => {
     const id = store().addConnection({ source: a, target: b, sourceSide: "right", targetSide: "left" })!;
     store().updateConnection(id, { bend: { x: 16, y: 8 }, label: "Orders" });
     expect(store().reconnectConnection(id, { source: a, target: c, sourceSide: "bottom", targetSide: "top" })).toBe(true);
-    expect(active().edges).toEqual([{ id, source: a, target: c, sourceSide: "bottom", targetSide: "top", label: "Orders" }]);
+    expect(active().edges).toEqual([{ id, source: a, target: c, sourceSide: "bottom", targetSide: "top", label: "Orders", shape: "curved" }]);
     store().undo();
     expect(active().edges![0]).toMatchObject({ target: b, bend: { x: 16, y: 8 } });
   });
@@ -145,6 +159,61 @@ describe("connections in the editor", () => {
     // The other way round, or from a different side, is a different connection.
     expect(store().addConnection({ source: b, target: a })).not.toBeNull();
     expect(active().edges).toHaveLength(2);
+  });
+
+  it("puts a component in the middle of a connection, keeping the caption on the first half and the look on both", () => {
+    const id = store().addConnection({ source: a, target: b })!;
+    store().updateConnection(id, { label: "Orders", protocol: "REST", style: "dashed", direction: "both", bend: { x: 0, y: 20 } });
+    const middle = addBlock(150, 100);
+    expect(store().spliceConnection(id, middle)).toBe(true);
+    const [first, second] = active().edges!;
+    expect(first).toMatchObject({ id, source: a, target: middle, label: "Orders", protocol: "REST", style: "dashed", direction: "both", autoSides: true });
+    expect(first.bend).toBeUndefined();
+    expect(second).toMatchObject({ source: middle, target: b, style: "dashed", direction: "both", shape: "curved", autoSides: true });
+    expect(second.label).toBeUndefined();
+    expect(second.protocol).toBeUndefined();
+    // The sides face the components.
+    expect(first.sourceSide && first.targetSide && second.sourceSide && second.targetSide).toBeTruthy();
+    expect(store().selectedNodeIds).toEqual([middle]);
+    store().undo();
+    expect(active().edges).toEqual([expect.objectContaining({ id, source: a, target: b, label: "Orders" })]);
+  });
+
+  it("undoes a split together with the move that made it", () => {
+    const id = store().addConnection({ source: a, target: b })!;
+    const middle = addBlock(150, 300);
+    const key = historyKey("move", [middle]);
+    store().setActiveSectionNodes(
+      active().nodes.map((node) => (node.id === middle ? { ...node, position: { x: 150, y: 0 } } : node)),
+      { coalesceKey: key },
+    );
+    store().spliceConnection(id, middle, { coalesceKey: key });
+    expect(active().edges).toHaveLength(2);
+    store().undo();
+    expect(active().edges).toEqual([expect.objectContaining({ id, source: a, target: b })]);
+    expect(active().nodes.find((node) => node.id === middle)!.position).toEqual({ x: 150, y: 300 });
+  });
+
+  it("refuses to put a component in its own connection, a container in any, or into a missing one", () => {
+    const id = store().addConnection({ source: a, target: b })!;
+    store().addContainer({ x: 0, y: 400 });
+    const container = store().selectedNodeIds[0];
+    expect(store().spliceConnection(id, a)).toBe(false);
+    expect(store().spliceConnection(id, container)).toBe(false);
+    expect(store().spliceConnection("nope", c)).toBe(false);
+    expect(active().edges).toHaveLength(1);
+  });
+
+  it("reverses a line's moved runs with it, and drops them when an end moves or a component goes in it", () => {
+    const id = store().addConnection({ source: a, target: b })!;
+    store().updateConnection(id, { runs: [10, -20] });
+    store().reverseConnection(id);
+    expect(active().edges![0].runs).toEqual([-20, 10]);
+    expect(store().reconnectConnection(id, { source: b, target: c })).toBe(true);
+    expect(active().edges![0].runs).toBeUndefined();
+    store().updateConnection(id, { runs: [5] });
+    expect(store().spliceConnection(id, a)).toBe(true);
+    expect(active().edges!.every((edge) => edge.runs === undefined)).toBe(true);
   });
 
   it("undoes and redoes adding a connection", () => {

@@ -23,7 +23,12 @@ the canvas and the file reader all refuse a line to one.
 
 - Drag from one of a component's four dots (handles) to another component. `ConnectionMode.Loose` means any dot can
   start or end a connection. The sides are stored (`sourceSide`, `targetSide`); see **Sides** below for when they
-  change.
+  change. A dot catches the line from 36 px away (`connectionRadius`). While dragging, the line is drawn as the
+  connection it will become (`edges/ConnectionPreview.tsx`: same shape and arrowhead; dashed while loose, solid once
+  it has caught a dot, red where it isn't allowed), so nothing changes shape when it's let go.
+- Let go away from any dot, it works like the quick-add arrows (`handleConnectEnd` in `Canvas.tsx`): on a component
+  it connects to it on the facing sides (the component is outlined while the line is over it); on a container or
+  empty canvas a new connected component is put there (`addConnectedBlock`).
 - Or select a component and use **Connect to…** in the details panel, which picks facing sides
   (`suggestConnectionSides`).
 - Click one of a component's blue quick-add arrows to add a new one that way, already connected; drag the arrow
@@ -51,18 +56,47 @@ stream).
 (one way, both ways, none), and line style (dashed for asynchronous calls). Reverse swaps the ends. The canvas
 caption is "What flows · Protocol" (`connectionCaption`).
 
-**Routing:** *Route* picks right angles (`step`, the default), curved or straight. A selected line shows a blue dot
-just above its label (`edges/ConnectionEdge.tsx`): dragging it stores `bend`, the offset of the line's middle from
-its default position, in whole pixels, coalesced into one undo step per drag. Double-clicking the dot, or **Reset
-line**, removes it. The geometry is `connectionPath` in `flowAdapter.ts` (tested): a right-angled line moves its
-middle segment to the point, and curved and straight lines pass through it. A line whose sides follow its
-components keeps its bend when they turn.
+**Routing:** *Route* picks right angles (`step`), curved or straight. New connections are curved, except on
+flowchart canvases (`isFlowchart`), which keep right angles; connections saved without a shape are right-angled.
+
+**Moving runs (as in Visio):** a selected line drawn in runs (right-angled, or routed around components) shows a
+blue bar on each straight run it can move: all but the first and last, which leave and enter the boxes
+(`edges/ConnectionEdge.tsx`, geometry in `layout/runs.ts`, tested). Dragging a bar moves its run across itself (a
+sideways run up and down) and stores `runs`, the offset of every movable run from where it's drawn by default, in
+whole pixels, coalesced into one undo step per drag. The corner two moved runs share moves both ways, so the line
+stays right-angled. A right-angled line's corners are read from React Flow's own path (`stepCorners`), so a line
+looks the same the moment its first run is moved. Offsets are relative, so moved runs stay moved when components
+move; when the line changes shape (an end turns to another side) offsets past its runs are ignored. Reversing a line
+reverses its runs; moving an end or putting a component in it drops them.
+
+Lines without a run to move (curved, straight, a single corner) keep a blue dot just above the label instead:
+dragging it stores `bend`, the offset of the line's middle, and `connectionPath` in `flowAdapter.ts` moves a
+right-angled line's middle segment there, and curved and straight lines pass through it. An older right-angled line
+with a `bend` (files, templates) is drawn as before; its first run moved turns the bend into `runs`
+(`runsBetween`), so nothing jumps. Double-clicking a bar or the dot, or **Reset line**, removes both.
 
 - **Why an offset, not a fixed waypoint:** a waypoint in canvas coordinates is left behind when a component moves;
   an offset from the default middle moves with the line.
-- **Why not automatic obstacle avoidance:** it moves lines the architect didn't touch whenever anything moves, and
-  needs a routing library. One draggable middle covers the usual "this line crosses a box" case.
+- **Going around components** (`layout/avoid.ts`, tested): a line is drawn as above unless that path would cross
+  another component; only then is it routed, in right angles through the gaps between boxes (an A* search over a
+  grid made of the boxes' outlines, kept 12 px clear, and the middles of the gaps), with as few turns as it can and
+  square to its sides. A curved line follows the route with soft corners. Straight lines are never routed. Whether a
+  line is routed is decided on its path without the bend, so dragging the dot of a routed line moves the route's
+  middle run across (`moveMiddleRun`), rather than switching back to the path through the box. Containers and text
+  boxes aren't gone around: lines go into containers to reach what's inside. Nothing is saved; exports draw what's
+  on screen.
+  - **Why only lines that would cross something:** lines the architect didn't touch keep the look they had; only
+    the ones that were already wrong change. Earlier, avoidance was left out for this reason; deciding per line
+    keeps that promise.
 - The dot is only drawn on a selected line, and exports clear the selection, so it never appears in pictures.
+
+**Putting a component in a line (Visio's connector splitting):** drop a component on a line, dragged from the
+panel or moved on the canvas, and it goes in the middle: A→B becomes A→it→B (`spliceConnection`). The first half
+keeps the connection (caption, protocol, step); the second has its look (arrows, line style, shape); both follow
+their components. A moved component splits a line only when it's the only thing dragged and has no connections yet,
+since one already wired in is being rearranged. While such a component is dragged, lines don't go around it, and
+the line it's over (through the middle half of the box) is highlighted (`edges/splice.ts`). The move and the split
+undo together.
 
 **Deleting a component deletes its connections** (`withoutDanglingEdges`), in the same undo step.
 

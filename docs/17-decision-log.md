@@ -455,3 +455,19 @@ want to reverse.
   grids that add columns as the screen widens; reading pages stay narrow.
 - **Alternatives:** full-width (lines and cards get too wide to scan); per-page widths (the old drift).
 - **Consequences:** template cards share a 16:10 preview frame so rows line up.
+
+### Lines go around components, curve by default, and take a component dropped on them
+
+- **Context:** drawing and arranging lines felt less smooth than Visio: the line drawn while dragging jumped into a
+  different shape when let go, lines had to be dropped on a 10 px dot, lines ran through boxes in the way, and
+  putting a step between two connected components meant deleting the line and drawing two.
+- **Decision:** the line drawn while dragging is the connection it becomes; letting go on a component connects to it
+  and on empty canvas adds a connected one; new connections are curved (right angles on flowcharts); a line that
+  would cross another component is routed around it (`layout/avoid.ts`); a component dropped on a line goes in the
+  middle of it. See [connections](09-connections-and-internal-designs.md#l1--connections).
+- **Alternatives:** a routing library (libavoid and the like: a large dependency for what a small grid search does);
+  routing every line (changes lines nobody touched); splitting a line under any moved component (surprises while
+  rearranging wired-in components).
+- **Consequences:** replaces the earlier "no automatic obstacle avoidance" call: only lines that already cross a
+  component change. Connections saved before keep right angles. Routes aren't saved, so a file's look still depends
+  only on components, sides, shapes and bends.

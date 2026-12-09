@@ -310,6 +310,13 @@ interface DiagramState {
    */
   updateConnection: (id: string, patch: ConnectionPatch, options?: { ownStep?: boolean }) => void;
   reverseConnection: (id: string) => void;
+  /**
+   * Puts a component in the middle of a connection (Visio's connector splitting): A→B becomes A→it→B. The first
+   * half keeps the connection, with its caption and step; the second has its look (arrows, line, shape). Both ends
+   * follow the components. Returns false when it can't go in that line. `coalesceKey` joins it to the move or the
+   * drop that put the component there, as one undo step.
+   */
+  spliceConnection: (edgeId: string, nodeId: string, options?: { coalesceKey?: string }) => boolean;
   deleteConnections: (ids: string[]) => void;
   selectAll: () => void;
   copySelection: () => void;
@@ -475,7 +482,8 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
     if (exists) return null;
     const id = createId("edge");
     // Starts with the protocol of the newest connection here; flowchart lines don't have protocols.
-    const protocol = isFlowchart(section.nodes) ? undefined : lastProtocol(section.edges);
+    const flowchart = isFlowchart(section.nodes);
+    const protocol = flowchart ? undefined : lastProtocol(section.edges);
     const edge: DiagramEdge = {
       id,
       source,
@@ -484,6 +492,8 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       ...(targetSide ? { targetSide } : {}),
       ...(auto ? { autoSides: true } : {}),
       ...(protocol ? { protocol } : {}),
+      // New connections curve; flowcharts keep right angles, as flowcharts are drawn.
+      ...(flowchart ? {} : { shape: "curved" as const }),
     };
     set((state) => ({
       ...commit(
@@ -512,7 +522,8 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       );
     }),
 
-  // A moved end attaches to the side it was dropped on, and any bend is dropped since it was placed for the old route.
+  // A moved end attaches to the side it was dropped on, and any bend or moved run is dropped since it was placed for
+  // the old route.
   reconnectConnection: (id, { source, target, sourceSide, targetSide }) => {
     const section = getActiveSection(useDiagramStore.getState().diagram);
     const known = (nodeId: string) => section.nodes.some((node) => node.id === nodeId && node.type !== "text");
@@ -529,6 +540,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
             if (!sourceSide) delete moved.sourceSide;
             if (!targetSide) delete moved.targetSide;
             delete moved.bend;
+            delete moved.runs;
             // Dropped on the facing sides, it keeps following the components; on any other, it stays there.
             if (facesEachOther(current.nodes, { source, target, sourceSide, targetSide })) moved.autoSides = true;
             else delete moved.autoSides;
@@ -537,6 +549,40 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         })),
       ),
     );
+    return true;
+  },
+
+  spliceConnection: (edgeId, nodeId, options) => {
+    const section = getActiveSection(useDiagramStore.getState().diagram);
+    const edge = section.edges?.find((candidate) => candidate.id === edgeId);
+    const node = section.nodes.find((candidate) => candidate.id === nodeId);
+    if (!edge || node?.type !== "block" || edge.source === nodeId || edge.target === nodeId) return false;
+    const first: DiagramEdge = { ...edge, target: nodeId, autoSides: true };
+    delete first.sourceSide;
+    delete first.targetSide;
+    delete first.bend;
+    delete first.runs;
+    const second: DiagramEdge = {
+      id: createId("edge"),
+      source: nodeId,
+      target: edge.target,
+      autoSides: true,
+      ...(edge.direction ? { direction: edge.direction } : {}),
+      ...(edge.style ? { style: edge.style } : {}),
+      ...(edge.shape ? { shape: edge.shape } : {}),
+    };
+    set((state) => ({
+      ...commit(
+        state,
+        mapActiveSectionFull(state.diagram, (current) => ({
+          ...current,
+          edges: (current.edges ?? []).flatMap((candidate) => (candidate.id === edgeId ? [first, second] : [candidate])),
+        })),
+        options?.coalesceKey,
+      ),
+      selectedNodeIds: [nodeId],
+      selectedEdgeId: null,
+    }));
     return true;
   },
 
@@ -554,6 +600,8 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
                   target: edge.source,
                   sourceSide: edge.targetSide,
                   targetSide: edge.sourceSide,
+                  // The same line drawn the other way: its runs come in the opposite order.
+                  ...(edge.runs ? { runs: [...edge.runs].reverse() } : {}),
                 }
               : edge,
           ),
@@ -1024,6 +1072,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         sourceSide: side,
         targetSide: opposite[side],
         autoSides: true,
+        ...(isFlowchart(view.nodes) ? {} : { shape: "curved" as const }),
         ...(label ? { label } : {}),
       };
       return {

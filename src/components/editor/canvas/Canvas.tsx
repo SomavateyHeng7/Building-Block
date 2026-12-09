@@ -18,6 +18,7 @@ import {
   type Edge,
   type EdgeChange,
   type OnBeforeDelete,
+  type OnConnectEnd,
   type NodeChange,
   type NodeDimensionChange,
   type NodePositionChange,
@@ -46,6 +47,8 @@ import TextNode from "./nodes/TextNode";
 import { shapeInfo } from "@/lib/diagram/shapes";
 import PixelGuides, { useGuides } from "./PixelGuides";
 import ConnectionEdge from "./edges/ConnectionEdge";
+import ConnectionPreview from "./edges/ConnectionPreview";
+import { connectionThrough, setSpliceDrag, useSplice } from "./edges/splice";
 import { addL1ContextAndShow, useCanvasFocus } from "./canvasFocus";
 import { startEditingEdge } from "./edges/edgeEditing";
 import { l1Neighbours } from "@/lib/diagram/features/levelTools";
@@ -271,12 +274,14 @@ export default function Canvas() {
   const selectedEdgeId = useDiagramStore((state) => state.selectedEdgeId);
   const setSelectedEdge = useDiagramStore((state) => state.setSelectedEdge);
   const addConnection = useDiagramStore((state) => state.addConnection);
+  const addConnectedBlock = useDiagramStore((state) => state.addConnectedBlock);
+  const spliceConnection = useDiagramStore((state) => state.spliceConnection);
   const deleteConnections = useDiagramStore((state) => state.deleteConnections);
   const reconnectConnection = useDiagramStore((state) => state.reconnectConnection);
   const addContainer = useDiagramStore((state) => state.addContainer);
   const addBlock = useDiagramStore((state) => state.addBlock);
   const addText = useDiagramStore((state) => state.addText);
-  const { screenToFlowPosition, fitView, getNode, getZoom } = useReactFlow();
+  const { screenToFlowPosition, fitView, getNode, getInternalNode, getZoom } = useReactFlow();
   const showGuides = useGuides((state) => state.show);
   const clearGuides = useGuides((state) => state.clear);
   const hoverNode = useGuides((state) => state.hover);
@@ -391,6 +396,31 @@ export default function Canvas() {
       });
     },
     [addConnection],
+  );
+
+  // Let go away from any dot, as with the quick-add arrows: over a component, it connects to it (on the sides that
+  // face each other); over a container or empty canvas, a new connected component is put there.
+  const handleConnectEnd: OnConnectEnd = useCallback(
+    (event, state) => {
+      if (state.isValid || state.toHandle || !state.fromNode || !state.fromHandle?.id) return;
+      const point = "changedTouches" in event ? event.changedTouches[0] : event;
+      if (!point) return;
+      const source = state.fromNode.id;
+      const under = document.elementsFromPoint(point.clientX, point.clientY);
+      const targetId = under
+        .map((element) => element.closest<HTMLElement>(".react-flow__node"))
+        .find((element) => element && element.dataset.id !== source)?.dataset.id;
+      const target = targetId ? getNode(targetId) : undefined;
+      if (target?.type === "text" || getNode(source)?.type === "text") return;
+      if (target?.type === "block") {
+        addConnection({ source, target: target.id });
+        return;
+      }
+      if (target || under.some((element) => element.closest(".react-flow__pane"))) {
+        addConnectedBlock(source, state.fromHandle.id as ConnectionSide, undefined, screenToFlowPosition({ x: point.clientX, y: point.clientY }));
+      }
+    },
+    [addConnection, addConnectedBlock, getNode, screenToFlowPosition],
   );
 
   // Connections live in the store; React Flow reports clicks and the Delete key here.
@@ -510,19 +540,47 @@ export default function Canvas() {
   );
 
   // Dropping decides which container each dragged component is in: into one, out of one, or across.
+  // A component on its own, with no connections yet, can be dropped on a line to go in the middle of it. Only
+  // those: one already wired in is being rearranged, and splitting a line under it would surprise.
+  const handleNodeDragStart: OnNodeDrag = useCallback(
+    (_event, node, dragged) => {
+      const free = dragged.length === 1 && node.type === "block" && !(section.edges ?? []).some((edge) => edge.source === node.id || edge.target === node.id);
+      setSpliceDrag(free ? node.id : null);
+    },
+    [section.edges],
+  );
+
+  const handleNodeDrag: OnNodeDrag = useCallback(
+    (_event, node) => {
+      if (useSplice.getState().dragging !== node.id) return;
+      const internal = getInternalNode(node.id);
+      if (!internal) return;
+      const box = {
+        ...internal.internals.positionAbsolute,
+        width: internal.measured.width ?? node.width ?? 0,
+        height: internal.measured.height ?? node.height ?? 0,
+      };
+      setSpliceDrag(node.id, connectionThrough(box, node.id, section.edges ?? []));
+    },
+    [getInternalNode, section.edges],
+  );
+
   const handleNodeDragStop: OnNodeDrag = useCallback(
-    (_event, _node, dragged) => {
+    (_event, node, dragged) => {
       clearGuides();
+      const { dragging, edgeId } = useSplice.getState();
+      setSpliceDrag(null);
       const current = fromFlowNodes(flowNodes, section.nodes);
       const nodes = dropIntoContainers(
         current,
         dragged.map((node) => ({ id: node.id, position: node.position })),
       );
-      if (nodes.every((node, index) => node === current[index])) return;
-      // Same key as the drag itself, so the move and the re-parent undo together.
-      setActiveSectionNodes(nodes, { coalesceKey: historyKey("move", dragged.map((node) => node.id)) });
+      const key = historyKey("move", dragged.map((moved) => moved.id));
+      // Same key as the drag itself, so the move, the re-parent and the split undo together.
+      if (!nodes.every((moved, index) => moved === current[index])) setActiveSectionNodes(nodes, { coalesceKey: key });
+      if (dragging === node.id && edgeId) spliceConnection(edgeId, node.id, { coalesceKey: key });
     },
-    [flowNodes, section.nodes, setActiveSectionNodes, clearGuides],
+    [flowNodes, section.nodes, setActiveSectionNodes, clearGuides, spliceConnection],
   );
 
   const handleDragOver = useCallback((event: React.DragEvent) => {
@@ -566,8 +624,14 @@ export default function Canvas() {
       if (payload.kind === "text") addText(position, undefined, target?.node.id ?? null);
       else if (payload.kind === "shape") addBlock(position, target?.node.id ?? null, undefined, payload.shape);
       else addBlock(position, target?.node.id ?? null, payload.colorKey as BlockColorKey);
+      // Dropped on a line, the new component goes in the middle of it.
+      if (payload.kind === "text") return;
+      const added = useDiagramStore.getState().selectedNodeIds[0];
+      const box = { x: point.x - size.width / 2, y: point.y - size.height / 2, ...size };
+      const through = added ? connectionThrough(box, added, section.edges ?? []) : null;
+      if (through) spliceConnection(through, added);
     },
-    [addBlock, addContainer, addText, section.nodes, readOnly, screenToFlowPosition],
+    [addBlock, addContainer, addText, section.nodes, section.edges, readOnly, screenToFlowPosition, spliceConnection],
   );
 
   return (
@@ -579,6 +643,9 @@ export default function Canvas() {
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       connectionMode={ConnectionMode.Loose}
+      connectionLineComponent={ConnectionPreview}
+      // The line catches a dot from a little way off, so it doesn't have to be aimed at a 10 px target.
+      connectionRadius={36}
       isValidConnection={(connection) =>
         connection.source !== connection.target &&
         getNode(connection.source)?.type !== "text" &&
@@ -618,12 +685,15 @@ export default function Canvas() {
         startEditingEdge(edge.id);
       }}
       onConnect={handleConnect}
+      onConnectEnd={handleConnectEnd}
       onReconnect={handleReconnect}
       onEdgesChange={handleEdgesChange}
       onBeforeDelete={handleBeforeDelete}
       onPaneClick={handlePaneClick}
       colorMode={colorMode}
       onNodesChange={handleNodesChange}
+      onNodeDragStart={handleNodeDragStart}
+      onNodeDrag={handleNodeDrag}
       onNodeDragStop={handleNodeDragStop}
       deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
       nodesDraggable={!readOnly}

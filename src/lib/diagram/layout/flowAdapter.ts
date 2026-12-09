@@ -18,6 +18,8 @@ export type FlowNode = Node<DiagramNodeData>;
 export interface ConnectionEdgeData extends Record<string, unknown> {
   shape: NonNullable<DiagramEdge["shape"]>;
   bend?: Position;
+  /** How far each run of a right-angled line is moved (`DiagramEdge.runs`). */
+  runs?: number[];
   /** Set when other connections would be drawn on top of this one: how far to move each end clear of them. */
   shift?: EndShift;
 }
@@ -156,7 +158,7 @@ export function toFlowEdges(
       targetHandle: edge.targetSide ?? null,
       type: "connection",
       ariaLabel: `Connection from ${names?.get(edge.source) ?? "a component"} to ${names?.get(edge.target) ?? "a component"}${caption ? `: ${caption}` : ""}`,
-      data: { shape: edge.shape ?? "step", ...(edge.bend ? { bend: edge.bend } : {}), ...(shift ? { shift } : {}) },
+      data: { shape: edge.shape ?? "step", ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(shift ? { shift } : {}) },
       selected: edge.id === selectedId,
       interactionWidth: 24,
       label: caption || undefined,

@@ -159,6 +159,13 @@ export interface DiagramEdge {
    * dragging the dot on a selected connection. Relative, so the line keeps its bend when components move.
    */
   bend?: Position;
+  /**
+   * How far each straight run of a right-angled line (or one routed around components) is moved from where it's
+   * drawn by default, in canvas pixels, in order along the line: across the run, so a sideways run moves up or down.
+   * The first and last runs, which leave and enter the boxes, have none. Set by dragging a run's handle; replaces
+   * `bend` on the line (see `layout/runs.ts`).
+   */
+  runs?: number[];
 }
 
 /** Someone or something taking part in a sequence: a column with a lifeline. */
