@@ -471,3 +471,30 @@ want to reverse.
 - **Consequences:** replaces the earlier "no automatic obstacle avoidance" call: only lines that already cross a
   component change. Connections saved before keep right angles. Routes aren't saved, so a file's look still depends
   only on components, sides, shapes and bends.
+
+### Lines move like Visio's: grab any run, right angles by default, one undo per drag
+
+- **Context:** after routing and curved lines, moving a line still felt less smooth than Visio: a line only moved
+  from small handles after it was selected, most new lines were curved and had no runs to grab, the first and last
+  runs (and so every L-shaped line) couldn't move, a run couldn't be lined up without hunting for the pixel, nothing
+  showed what a drag would take, the ends' grab spots were invisible, and pausing mid-drag split it into two undo
+  steps.
+- **Decision:** press on any run of a line and drag it, selected or not (3 px before it moves, so clicks still
+  select); the first and last runs move too, off a stub kept square to the box (`endRuns`); a dragged run snaps to
+  the line's other runs and ends, its starting place and nearby components' centres (Alt: freely); pointing at a run
+  highlights it; a selected line shows a dot at each end; a focused handle moves with the arrow keys; new
+  connections are right-angled; undo groups a drag by the pointer press. See
+  [connections](09-connections-and-internal-designs.md#l1--connections) and [undo](05-diagram-store-and-undo.md).
+- **Alternatives:** keeping curved as the default and giving curves their own control points (a second way of
+  moving lines to learn, and no right angles to line up); moving the first and last runs without a stub (the line
+  would leave the box at an angle, or the end would slide along the side); a longer undo time window (still splits a
+  slow drag, and merges two quick ones).
+- **Then:** the ends are moved with the editor's own handles instead of React Flow's (which only answer a mouse,
+  shrink with zoom and sit off lines drawn side by side); all handles keep their size on screen; captions can be
+  dragged (`labelOffset`); a line menu opens on right-click; right-angled lines hop where they cross. **Why hops
+  only on right angles:** crossings of right-angled runs are exact and cheap to find; curves rarely cross squarely,
+  and a hop on a slant reads as a kink.
+- **Consequences:** replaces "new connections are curved" in the entry above; curved stays one click away under
+  Route, and lines saved as curved stay curved. Files gain an optional `endRuns`. Any pointer press now starts a new
+  undo step, so two quick drags of the same thing are two steps.
+

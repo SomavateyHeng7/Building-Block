@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getSmoothStepPath, Position as Side } from "@xyflow/react";
-import { applyRuns, corners, isSideways, movableRuns, runMiddle, runsBetween, stepCorners } from "@/lib/diagram/layout/runs";
+import { applyEndRuns, applyRuns, corners, END_STUB, followRun, isSideways, movableRuns, runMiddle, runsBetween, snapRun, stepCorners } from "@/lib/diagram/layout/runs";
 
 const step = (sx: number, sy: number, sourcePosition: Side, tx: number, ty: number, targetPosition: Side) =>
   getSmoothStepPath({ sourceX: sx, sourceY: sy, sourcePosition, targetX: tx, targetY: ty, targetPosition, borderRadius: 5 })[0];
@@ -73,5 +73,104 @@ describe("moving runs", () => {
       { x: 20, y: 0 },
       { x: 20, y: 5 },
     ]);
+  });
+});
+
+describe("moving the first and last runs", () => {
+  const line = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 100 },
+    { x: 200, y: 100 },
+  ];
+  const rightAngled = (points: { x: number; y: number }[]) =>
+    points.slice(1).every((point, i) => point.x === points[i].x || point.y === points[i].y);
+
+  it("leaves the line as it is without offsets", () => {
+    expect(applyEndRuns(line)).toEqual({ points: line, at: [0, 1, 2] });
+    expect(applyEndRuns(line, [0, 0]).points).toEqual(line);
+  });
+
+  it("keeps a stub square to the box and moves the first run off it", () => {
+    const { points, at } = applyEndRuns(line, [30, 0]);
+    expect(points).toEqual([
+      { x: 0, y: 0 },
+      { x: END_STUB, y: 0 },
+      { x: END_STUB, y: 30 },
+      { x: 100, y: 30 },
+      { x: 100, y: 100 },
+      { x: 200, y: 100 },
+    ]);
+    expect(at).toEqual([2, 3, 4]);
+    expect(rightAngled(points)).toBe(true);
+  });
+
+  it("does the same at the far end, and both at once", () => {
+    const { points, at } = applyEndRuns(line, [30, -20]);
+    expect(points.at(-1)).toEqual({ x: 200, y: 100 });
+    expect(points.at(-2)).toEqual({ x: 200 - END_STUB, y: 100 });
+    expect(points.at(-3)).toEqual({ x: 200 - END_STUB, y: 80 });
+    expect(points[at[2]]).toEqual({ x: 100, y: 80 });
+    expect(rightAngled(points)).toBe(true);
+  });
+
+  it("moves an L-shaped line's two runs, which had nothing to move before", () => {
+    const l = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+    ];
+    expect(movableRuns(l)).toEqual([]);
+    const { points } = applyEndRuns(l, [20, 30]);
+    expect(rightAngled(points)).toBe(true);
+    expect(points[0]).toEqual({ x: 0, y: 0 });
+    expect(points.at(-1)).toEqual({ x: 100, y: 100 });
+    expect(points).toContainEqual({ x: 130, y: 20 });
+  });
+
+  it("moves a line of one run with a stub at each end", () => {
+    const { points, at } = applyEndRuns([{ x: 0, y: 0 }, { x: 200, y: 0 }], [25, 99]);
+    expect(points).toEqual([
+      { x: 0, y: 0 },
+      { x: END_STUB, y: 0 },
+      { x: END_STUB, y: 25 },
+      { x: 200 - END_STUB, y: 25 },
+      { x: 200 - END_STUB, y: 0 },
+      { x: 200, y: 0 },
+    ]);
+    expect(at).toEqual([2]);
+  });
+
+  it("keeps stubs within half of a short run", () => {
+    const { points } = applyEndRuns([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 50 }], [10, 0]);
+    expect(points[1]).toEqual({ x: 5, y: 0 });
+  });
+});
+
+describe("snapping a dragged run", () => {
+  it("lands on the nearest target within reach, or stays where it is", () => {
+    expect(snapRun(103, [100, 140], 6)).toBe(100);
+    expect(snapRun(103, [100, 105], 6)).toBe(105);
+    expect(snapRun(120, [100, 140], 6)).toBe(120);
+    expect(snapRun(120, [], 6)).toBe(120);
+  });
+});
+
+describe("keeping a caption on its run", () => {
+  const line = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 100 },
+    { x: 200, y: 100 },
+  ];
+
+  it("stays in the middle of the middle run when the first run is moved", () => {
+    const moved = applyEndRuns(line, [30, 0]);
+    expect(followRun(line, { x: 100, y: 50 }, moved)).toEqual({ x: 100, y: 65 });
+  });
+
+  it("moves with a run it sits on", () => {
+    const moved = applyEndRuns(line, [30, 0]);
+    expect(followRun(line, { x: 50, y: 0 }, moved)).toEqual({ x: 50 + END_STUB / 2, y: 30 });
   });
 });

@@ -11,6 +11,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-14",
+    title: "Lines that move like Visio's",
+    changes: [
+      "Grab any straight part of a connection and drag it, without selecting it first. The part under the pointer lights up, so you can see what you're about to move.",
+      "The parts of a line that leave and enter a component move too, so an L-shaped line can be pulled into a Z. A dragged part snaps into line with the line's ends and nearby components; hold Alt to place it freely.",
+      "A selected connection shows a dot at each end: drag one, with a mouse or a finger, onto another component or one of its dots to move that end. Handles stay the same size at any zoom, and also move with the arrow keys.",
+      "Drag a connection's caption to wherever it reads best, and right-click a connection for its caption, route, direction, reset and delete.",
+      "Where two right-angled lines cross, one hops over the other, so a crossing doesn't look like a junction.",
+      "Connections now go round components in their way, and a component dropped on a line goes in the middle of it.",
+      "New connections are drawn with right angles, so every part can be moved; Curved is still one click away under Route.",
+      "Undo takes back a whole drag in one step, however long you paused in the middle of it.",
+    ],
+  },
+  {
     date: "2026-11-18",
     title: "Lines that follow your components, and one-click connected components",
     changes: [

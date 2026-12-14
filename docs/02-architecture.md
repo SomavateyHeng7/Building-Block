@@ -101,7 +101,7 @@ sequenceDiagram
   C->>L: dropIntoContainers(nodes, moved)
   L-->>C: nodes with new parentId, clamped, container grown
   C->>S: setActiveSectionNodes(nodes, same coalesceKey)
-  Note over S: same key within 800ms → one undo step for the whole drag
+  Note over S: same key, same pointer press → one undo step for the whole drag
 ```
 
 **Why React Flow is "controlled":** the store is the single source of truth. React Flow only *reports* changes

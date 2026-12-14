@@ -166,6 +166,16 @@ export interface DiagramEdge {
    * `bend` on the line (see `layout/runs.ts`).
    */
   runs?: number[];
+  /**
+   * How far the first and last runs are moved across themselves, in canvas pixels (as in Visio: dragged, a short
+   * stub stays square to the box's side and the run moves off it). Relative, like `runs` (see `layout/runs.ts`).
+   */
+  endRuns?: [number, number];
+  /**
+   * How far the caption is moved from where it's drawn by default (the middle of the line), in canvas pixels; set by
+   * dragging the caption. Relative, so it moves with the line.
+   */
+  labelOffset?: Position;
 }
 
 /** Someone or something taking part in a sequence: a column with a lifeline. */

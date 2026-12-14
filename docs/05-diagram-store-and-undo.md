@@ -66,17 +66,23 @@ Both call `touch()`, which sets `updatedAt`.
 
 ```ts
 function commit(state, diagram, coalesceKey?) {
-  const coalesce = coalesceKey !== undefined && coalesceKey === lastCommit.key && now - lastCommit.at < COALESCE_MS;
-  lastCommit = { key: coalesceKey ?? null, at: now };
+  const pressed = pointer.down || now - pointer.releasedAt < RELEASE_MS;
+  const coalesce = coalesceKey !== undefined && coalesceKey === lastCommit.key && pointer.press === lastCommit.press
+    && (pressed || now - lastCommit.at < COALESCE_MS);
+  lastCommit = { key: coalesceKey ?? null, at: now, press: pointer.press };
   return { diagram, past: coalesce ? state.past : [...state.past, state.diagram].slice(-HISTORY_LIMIT), future: [] };
 }
 ```
 
 - Every edit action returns `commit(state, newDiagram, key?)`: the old diagram is pushed onto `past`, and `future`
   is cleared (a new edit after undo discards the redo branch, as in every editor).
-- **Coalescing:** edits with the same `coalesceKey` within `COALESCE_MS = 800` ms collapse into **one undo step**.
-  The step keeps the diagram from *before* the burst, so a whole drag, a typed word or a colour-picker drag undoes
-  at once.
+- **Coalescing:** edits with the same `coalesceKey` collapse into **one undo step** while the same pointer press
+  lasts (and `RELEASE_MS = 300` ms after it's let go, for a drag's last move), or, without a press (typing), within
+  `COALESCE_MS = 800` ms of each other. A new press always starts a new step. The editor reports presses with
+  `notePointerDown`/`notePointerUp` (window listeners in `EditorApp`, capture phase). The step keeps the diagram from
+  *before* the burst, so a whole drag, a typed word or a colour-picker drag undoes at once.
+  - **Why the press, not only time:** with time alone, pausing mid-drag for a second split the drag into two undo
+    steps, and two quick drags of the same thing merged into one.
 
 | Burst | Key |
 | --- | --- |

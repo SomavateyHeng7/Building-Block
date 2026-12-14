@@ -15,7 +15,6 @@ import {
   useReactFlow,
   useStore,
   type Connection,
-  type Edge,
   type EdgeChange,
   type OnBeforeDelete,
   type OnConnectEnd,
@@ -51,6 +50,8 @@ import ConnectionPreview from "./edges/ConnectionPreview";
 import { connectionThrough, setSpliceDrag, useSplice } from "./edges/splice";
 import { addL1ContextAndShow, useCanvasFocus } from "./canvasFocus";
 import { startEditingEdge } from "./edges/edgeEditing";
+import EdgeMenu, { openEdgeMenu } from "./edges/EdgeMenu";
+import GrabHoles from "./edges/GrabHoles";
 import { l1Neighbours } from "@/lib/diagram/features/levelTools";
 import { requestDelete } from "../shared/deletePrompt";
 import { useCompareView } from "../shared/compareView";
@@ -277,7 +278,6 @@ export default function Canvas() {
   const addConnectedBlock = useDiagramStore((state) => state.addConnectedBlock);
   const spliceConnection = useDiagramStore((state) => state.spliceConnection);
   const deleteConnections = useDiagramStore((state) => state.deleteConnections);
-  const reconnectConnection = useDiagramStore((state) => state.reconnectConnection);
   const addContainer = useDiagramStore((state) => state.addContainer);
   const addBlock = useDiagramStore((state) => state.addBlock);
   const addText = useDiagramStore((state) => state.addText);
@@ -454,19 +454,6 @@ export default function Canvas() {
       return false;
     },
     [selectedNodeIds, section.nodes],
-  );
-
-  // Dragging an end of a selected connection onto another box or side moves that end.
-  const handleReconnect = useCallback(
-    (edge: Edge, connection: Connection) => {
-      reconnectConnection(edge.id, {
-        source: connection.source,
-        target: connection.target,
-        sourceSide: (connection.sourceHandle as ConnectionSide | null) ?? undefined,
-        targetSide: (connection.targetHandle as ConnectionSide | null) ?? undefined,
-      });
-    },
-    [reconnectConnection],
   );
 
   const handlePaneClick = useCallback(() => {
@@ -678,6 +665,16 @@ export default function Canvas() {
       }}
       onNodeMouseEnter={(_event, node) => hoverNode(node.id)}
       onNodeMouseLeave={() => hoverNode(null)}
+      // Right-click (or the context-menu key on a focused line) opens the line's menu, as in Visio.
+      onEdgeContextMenu={(event, edge) => {
+        if (readOnly) return;
+        event.preventDefault();
+        setSelectedEdge(edge.id);
+        // From the keyboard there's no pointer: the menu opens by the line instead.
+        const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+        const box = (event.currentTarget as Element).getBoundingClientRect();
+        openEdgeMenu(edge.id, fromKeyboard ? box.left + box.width / 2 : event.clientX, fromKeyboard ? box.top + box.height / 2 : event.clientY);
+      }}
       onEdgeDoubleClick={(event, edge) => {
         if (readOnly) return;
         event.stopPropagation();
@@ -686,7 +683,6 @@ export default function Canvas() {
       }}
       onConnect={handleConnect}
       onConnectEnd={handleConnectEnd}
-      onReconnect={handleReconnect}
       onEdgesChange={handleEdgesChange}
       onBeforeDelete={handleBeforeDelete}
       onPaneClick={handlePaneClick}
@@ -698,7 +694,9 @@ export default function Canvas() {
       deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
       nodesDraggable={!readOnly}
       nodesConnectable={!readOnly}
-      edgesReconnectable={!readOnly}
+      // A selected line's ends are moved with its own handles (`ConnectionEdge`): they work with touch, stay the same
+      // size at any zoom, and sit on lines drawn side by side.
+      edgesReconnectable={false}
       selectionMode={SelectionMode.Partial}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
@@ -779,6 +777,8 @@ export default function Canvas() {
           </div>
         </div>
       )}
+      <EdgeMenu />
+      <GrabHoles />
     </ReactFlow>
   );
 }

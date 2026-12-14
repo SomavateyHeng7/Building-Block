@@ -79,7 +79,12 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `dialogs/SearchDialog.tsx` | Find (Ctrl/⌘+F) across tabs and internal designs |
 | `canvas/canvasFocus.ts` | `goTo`: open a view, select an item and ask the canvas to zoom to it |
 | `shared/exportRendering.ts` | `useRenderEverything`: mounts off-screen nodes while an export pictures the canvas |
-| `canvas/edges/ConnectionEdge.tsx` | A connection line: right-angled, curved or straight, routed around components, with the bars that move its runs (or the dot that bends it) and the on-line caption editor |
+| `canvas/edges/ConnectionEdge.tsx` | A connection line: right-angled, curved or straight, routed around components, with hops; grabbed anywhere to move its runs, with the bars that move them (or the dot that bends it), the end handles that move its ends, a draggable caption and the on-line caption editor |
+| `canvas/edges/componentBoxes.ts` | Components' boxes in canvas coordinates: those near a line (through a grid), and the outline the grab strips' holes are cut from |
+| `canvas/edges/GrabHoles.tsx` | The one clip path that gives every line's grab strips a hole wherever a component is |
+| `canvas/edges/handlePlacement.ts` | Where a run's handle goes: its middle, or clear of the caption |
+| `canvas/edges/EdgeMenu.tsx` | The menu a line opens on right-click: caption, route, reverse, reset, delete |
+| `canvas/edges/drawnLines.ts` | Every right-angled line's corners as drawn, shared so lines can hop where they cross |
 | `canvas/edges/ConnectionPreview.tsx` | The line drawn while dragging out a new connection, shaped like the one it becomes |
 | `canvas/edges/splice.ts` | Dropping a component on a line: which line it would go in, while dragging |
 | `canvas/edges/edgeEditing.ts` | Which connection's caption is being typed on the canvas |
@@ -123,7 +128,8 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/features/levelTools.ts` | L0 landscape summary, L1 connection suggestions, protocol chips, last protocol and async protocols, L2 neighbours and "Connected at L1" context |
 | `diagram/layout/layout.ts` | Nesting, insets, minimum sizes, arrange, tidy, fit, nudge, re-parenting ([layout](08-layout-and-containers.md)) |
 | `diagram/layout/avoid.ts` | Routing a line around the components in its way (grid search), and testing a path against boxes |
-| `diagram/layout/runs.ts` | The straight runs of a right-angled line: reading its corners, which runs can move, moving them |
+| `diagram/layout/hops.ts` | Line hops: where a sideways run crosses another line's upright run, and the path with a half circle there |
+| `diagram/layout/runs.ts` | The straight runs of a right-angled line: reading its corners, which runs can move, moving them (first and last too, off a stub), snapping a dragged run |
 | `diagram/layout/flowAdapter.ts` | Our nodes/edges ↔ React Flow's; undo keys; connection captions; line geometry (`connectionPath`); change marks |
 | `diagram/features/search.ts` | Finding components, containers, connections and sequence steps across the diagram; highlighting matches |
 | `diagram/export/export.ts` | Rendering pictures, PDF, SVG, CSV rows, export titles ([export](10-export.md)) |

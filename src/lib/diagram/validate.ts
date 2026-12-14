@@ -275,6 +275,14 @@ function parseEdges(raw: unknown, nodes: DiagramNode[], name: string, fixes: str
       const runs = item.runs.slice(0, MAX_RUNS).map((value) => Math.round(clamp(finite(value) ?? 0, MAX_COORDINATE)));
       if (runs.some((value) => value)) edge.runs = runs;
     }
+    const labelOffset = isObject(item.labelOffset) ? { x: finite(item.labelOffset.x), y: finite(item.labelOffset.y) } : undefined;
+    if (labelOffset?.x !== undefined && labelOffset.y !== undefined && (labelOffset.x || labelOffset.y)) {
+      edge.labelOffset = { x: Math.round(clamp(labelOffset.x, MAX_COORDINATE)), y: Math.round(clamp(labelOffset.y, MAX_COORDINATE)) };
+    }
+    if (Array.isArray(item.endRuns) && item.endRuns.length === 2) {
+      const ends = item.endRuns.map((value) => Math.round(clamp(finite(value) ?? 0, MAX_COORDINATE)));
+      if (ends.some((value) => value)) edge.endRuns = [ends[0], ends[1]];
+    }
     for (const key of ["label", "protocol", "description"] as const) {
       const value = text(item[key])?.trim();
       if (value) edge[key] = value;

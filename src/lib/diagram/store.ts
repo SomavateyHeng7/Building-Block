@@ -156,20 +156,47 @@ const HISTORY_LIMIT = 100;
 /** Edits sharing a coalesce key within this window collapse into one undo step. */
 const COALESCE_MS = 800;
 
-let lastCommit: { key: string | null; at: number } = { key: null, at: 0 };
+/** After the pointer is let go, edits from the same press still join it for this long (a drag's last move lands then). */
+const RELEASE_MS = 300;
+
+/**
+ * The pointer press edits happen in (`notePointerDown`/`notePointerUp`, from the editor). A drag is one undo step
+ * however long it pauses, and a new press always starts a new step, even straight after the last one.
+ */
+const pointer = { press: 0, down: false, releasedAt: 0 };
+
+/** Called on every pointer press in the editor (capture phase, before anything edits). */
+export function notePointerDown() {
+  pointer.press += 1;
+  pointer.down = true;
+}
+
+/** Called when the pointer is let go or the press is cancelled. */
+export function notePointerUp() {
+  if (!pointer.down) return;
+  pointer.down = false;
+  pointer.releasedAt = Date.now();
+}
+
+let lastCommit: { key: string | null; at: number; press: number } = { key: null, at: 0, press: 0 };
 
 /**
  * Applies a diagram change and records the previous diagram for undo.
- * Pass a coalesceKey for bursts of edits (drags, typing) so they undo as one step.
+ * Pass a coalesceKey for bursts of edits (drags, typing) so they undo as one step: edits with the same key join
+ * while the same pointer press lasts (a drag, however slow), or else within `COALESCE_MS` of each other (typing).
  */
 function commit(state: DiagramState, changed: Diagram, coalesceKey?: string) {
   // Sequence participants that stand for a component follow its name and colour, and connections with automatic
   // sides face their components wherever they moved, whatever the edit was.
   const diagram = withAutoSides(syncLinkedParticipants(changed));
   const now = Date.now();
+  const pressed = pointer.down || now - pointer.releasedAt < RELEASE_MS;
   const coalesce =
-    coalesceKey !== undefined && coalesceKey === lastCommit.key && now - lastCommit.at < COALESCE_MS;
-  lastCommit = { key: coalesceKey ?? null, at: now };
+    coalesceKey !== undefined &&
+    coalesceKey === lastCommit.key &&
+    pointer.press === lastCommit.press &&
+    (pressed || now - lastCommit.at < COALESCE_MS);
+  lastCommit = { key: coalesceKey ?? null, at: now, press: pointer.press };
   return {
     diagram,
     past: coalesce ? state.past : [...state.past, state.diagram].slice(-HISTORY_LIMIT),
@@ -190,7 +217,7 @@ function keepExisting(diagram: Diagram, ids: string[]): string[] {
 
 /** The exact earlier diagram, not a copy, so undoing back to what was saved counts as saved. */
 function restore(state: DiagramState, restored: Diagram) {
-  lastCommit = { key: null, at: 0 };
+  lastCommit = { key: null, at: 0, press: pointer.press };
   const edgeStillThere = (getActiveSection(restored).edges ?? []).some((edge) => edge.id === state.selectedEdgeId);
   return {
     diagram: restored,
@@ -449,7 +476,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
     }),
 
   loadDiagram: (diagram) => {
-    lastCommit = { key: null, at: 0 };
+    lastCommit = { key: null, at: 0, press: pointer.press };
     set({ diagram, selectedNodeIds: [], selectedEdgeId: null, past: [], future: [] });
   },
 
@@ -492,8 +519,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       ...(targetSide ? { targetSide } : {}),
       ...(auto ? { autoSides: true } : {}),
       ...(protocol ? { protocol } : {}),
-      // New connections curve; flowcharts keep right angles, as flowcharts are drawn.
-      ...(flowchart ? {} : { shape: "curved" as const }),
+      // New connections are right-angled (no shape stored), as in Visio, so each run can be dragged.
     };
     set((state) => ({
       ...commit(
@@ -541,6 +567,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
             if (!targetSide) delete moved.targetSide;
             delete moved.bend;
             delete moved.runs;
+            delete moved.endRuns;
             // Dropped on the facing sides, it keeps following the components; on any other, it stays there.
             if (facesEachOther(current.nodes, { source, target, sourceSide, targetSide })) moved.autoSides = true;
             else delete moved.autoSides;
@@ -562,6 +589,8 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
     delete first.targetSide;
     delete first.bend;
     delete first.runs;
+    delete first.endRuns;
+    delete first.labelOffset;
     const second: DiagramEdge = {
       id: createId("edge"),
       source: nodeId,
@@ -602,6 +631,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
                   targetSide: edge.sourceSide,
                   // The same line drawn the other way: its runs come in the opposite order.
                   ...(edge.runs ? { runs: [...edge.runs].reverse() } : {}),
+                  ...(edge.endRuns ? { endRuns: [edge.endRuns[1], edge.endRuns[0]] as [number, number] } : {}),
                 }
               : edge,
           ),
@@ -1072,7 +1102,6 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         sourceSide: side,
         targetSide: opposite[side],
         autoSides: true,
-        ...(isFlowchart(view.nodes) ? {} : { shape: "curved" as const }),
         ...(label ? { label } : {}),
       };
       return {

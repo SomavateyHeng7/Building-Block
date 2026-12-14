@@ -30,7 +30,7 @@ import { useDocumentTitle } from "./shared/documentTitle";
 import { EDITOR_TITLE, editorTitle } from "@/lib/editor/editorTitle";
 import ViewSheet from "./canvas/ViewSheet";
 import { ReadOnlyContext, useMediaQuery } from "./shared/viewMode";
-import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, notePointerDown, notePointerUp, useDiagramStore } from "@/lib/diagram/store";
 import { nextSlotInContainer, nudgeNodes } from "@/lib/diagram/layout/layout";
 import { saveDiagramToFile, supportsFilePicker, useFileStore, useIsDirty } from "@/lib/diagram/persistence/file";
 import { clearRecoveryCopy, isRecoveryEnabled, markLostUnsaved, useRecoveryEnabled, writeRecoveryCopy } from "@/lib/diagram/persistence/recovery";
@@ -88,6 +88,18 @@ export default function EditorApp() {
   useEffect(() => {
     readOnlyRef.current = readOnly;
   }, [readOnly]);
+
+  // Undo history groups a drag by the press it's made with (see `commit` in the store), not by time alone.
+  useEffect(() => {
+    window.addEventListener("pointerdown", notePointerDown, true);
+    window.addEventListener("pointerup", notePointerUp, true);
+    window.addEventListener("pointercancel", notePointerUp, true);
+    return () => {
+      window.removeEventListener("pointerdown", notePointerDown, true);
+      window.removeEventListener("pointerup", notePointerUp, true);
+      window.removeEventListener("pointercancel", notePointerUp, true);
+    };
+  }, []);
 
   function switchMode(next: "view" | "edit") {
     setMode(next);

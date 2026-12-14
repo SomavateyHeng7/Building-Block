@@ -32,11 +32,11 @@ const DIRECTIONS: Record<ConnectionSide, Position> = {
 };
 
 /**
- * The points along an SVG path made of M, L, Q and C commands (as React Flow's paths are), curves sampled, so
- * the line can be tested against boxes.
+ * The points along an SVG path made of M, L, Q and C commands (as React Flow's paths are), curves sampled, and A
+ * (a line's hops, taken as straight), so the line can be tested against boxes.
  */
 export function samplePath(d: string): Position[] {
-  const tokens = d.match(/[MLQC]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi) ?? [];
+  const tokens = d.match(/[MLQCA]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi) ?? [];
   const points: Position[] = [];
   let command = "M";
   let index = 0;
@@ -47,10 +47,14 @@ export function samplePath(d: string): Position[] {
   };
   const SAMPLES = 12;
   while (index < tokens.length) {
-    if (/^[MLQC]$/i.test(tokens[index])) command = tokens[index++].toUpperCase();
+    if (/^[MLQCA]$/i.test(tokens[index])) command = tokens[index++].toUpperCase();
     if (index >= tokens.length) break;
     const from = points[points.length - 1];
-    if (command === "M" || command === "L" || !from) {
+    if (command === "A") {
+      // A line hop (`layout/hops.ts`): a small half circle, close enough to a straight piece to its end.
+      index += 5;
+      points.push(next());
+    } else if (command === "M" || command === "L" || !from) {
       points.push(next());
     } else if (command === "Q") {
       const control = next();

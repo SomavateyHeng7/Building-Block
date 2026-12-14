@@ -9,6 +9,15 @@ const inBox = (point: Position, rect: Rect) =>
 const rightAngled = (points: Position[]) => points.slice(1).every((point, i) => point.x === points[i].x || point.y === points[i].y);
 
 describe("samplePath", () => {
+  it("reads a line's hops as straight pieces, so a hopped line is still found under a box", () => {
+    expect(samplePath("M 0,50 L 75,50 A 5,5 0 0 1 85,50 L 200,50")).toEqual([
+      { x: 0, y: 50 },
+      { x: 75, y: 50 },
+      { x: 85, y: 50 },
+      { x: 200, y: 50 },
+    ]);
+  });
+
   it("reads straight runs and samples curves", () => {
     expect(samplePath("M 0,0 L 10,0 L 10,20")).toEqual([
       { x: 0, y: 0 },

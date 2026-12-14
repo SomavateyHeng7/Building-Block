@@ -895,12 +895,12 @@ function ConnectionPanel({ edge, action }: { edge: DiagramEdge; action?: ReactNo
           onChange={(shape) => updateConnection(edge.id, { shape })}
         />
         <span className="text-[11px] font-normal text-zinc-400">
-          Drag the blue handles on the line to move its runs clear of other boxes; double-click one to put the line
-          back.
+          Drag the line or its caption to move them, or an end dot onto another box; right-click for more.
+          Double-click a blue handle to put the line back.
         </span>
-        {(edge.bend || edge.runs) && (
+        {(edge.bend || edge.runs || edge.endRuns || edge.labelOffset) && (
           <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={ACTION_BUTTON} onClick={() => updateConnection(edge.id, { bend: undefined, runs: undefined })}>
+            <button type="button" className={ACTION_BUTTON} onClick={() => updateConnection(edge.id, { bend: undefined, runs: undefined, endRuns: undefined, labelOffset: undefined })}>
               Reset line
             </button>
           </div>

@@ -110,6 +110,33 @@ button, a, summary, [role="button"], [role="tab"], [role="menuitem"], label {
     opacity: 0.85;
   }
 }
+/*
+ * Grabbing a line moves it (as in Visio): an invisible strip along each of its runs, about as wide as the line's
+ * own hit area.
+ */
+.react-flow .bb-line-grab {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  stroke-linecap: round;
+  pointer-events: stroke;
+}
+/* Pointing at a line shows what a drag would take: the run under the pointer in a soft band, the line in blue. */
+.react-flow .bb-line-grab:hover {
+  stroke: rgb(37 99 235 / 0.16);
+}
+/* !important: the line's colour is set inline (exports need it there). */
+.react-flow .react-flow__edge:has(.bb-line-grab:hover) .react-flow__edge-path {
+  stroke: #2563eb !important;
+}
+/* A caption that can be dragged off the middle of its line says so. The line under it leaves the pointer to the grab
+   strips beneath (which select and move it). */
+.react-flow .bb-caption-movable .react-flow__edge-textwrapper {
+  cursor: move;
+}
+.react-flow .bb-caption-movable .react-flow__edge-path {
+  pointer-events: none;
+}
 /* A round blue dot starts a connection: say so with the cursor, and keep it above the resize strips it sits on. */
 .react-flow .react-flow__handle.bb-handle {
   z-index: 2;

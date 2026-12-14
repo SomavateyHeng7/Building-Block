@@ -178,6 +178,8 @@ never have their own `detail`. Absent until something is drawn in it, and remove
 | `shape` | `step` (right angles), `curved` or `straight`. | `step` |
 | `bend` | `{ x, y }`: how far the line's middle is moved from where it's drawn by default, in canvas pixels. **Relative**, so the bend survives moving either component. Absent or `0,0` means no bend. | absent |
 | `runs` | Numbers: how far each movable run of a right-angled (or routed) line is moved across itself, in canvas pixels, in order along the line (first and last runs excluded). **Relative**, like `bend`, which it replaces on the line. | absent |
+| `labelOffset` | `{ x, y }`: how far the caption is moved off the middle of the line, in canvas pixels. **Relative**, so it moves with the line. | absent |
+| `endRuns` | Two numbers: how far the first and last runs are moved across themselves, in canvas pixels; a 16 px stub stays square to the box's side (a line of one run uses the first). **Relative**, like `runs`. | absent |
 
 ## Example file
 
@@ -307,6 +309,8 @@ throws `DiagramFileError`, whose message is shown to the user.
 | `edges` present but not an array | All dropped. | "skipped connections that couldn't be read" |
 | Connection `shape` not in the list, or `bend` without two numbers | Dropped (defaults apply); a `bend` is capped at ±100,000. | — |
 | Connection `runs` not a list, or all zero | Dropped. Values that aren't numbers become 0; each is rounded and capped at ±100,000; at most 32 are kept. | — |
+| Connection `labelOffset` without two numbers, or `0,0` | Dropped. Each is rounded and capped at ±100,000. | — |
+| Connection `endRuns` not a list of two, or both zero | Dropped. Values that aren't numbers become 0; each is rounded and capped at ±100,000. | — |
 | `detail` that isn't an object | Ignored. | "skipped the internal design of X, which couldn't be read" |
 | `detail` nested inside a `detail` | Removed (one level deep). | "removed N internal designs nested inside an internal design" |
 | Empty `detail` | Removed. | — |

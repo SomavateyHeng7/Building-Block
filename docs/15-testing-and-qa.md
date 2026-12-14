@@ -82,7 +82,7 @@ Library and jsdom are dev dependencies).
 ## Browser tests (TesterArmy)
 
 The app is tested in a real browser by [TesterArmy](https://tester.army): an AI agent follows plain-language steps
-in a cloud browser. The tests are defined in **`testerarmy/tests.mjs`** (45, one or more per area of the app, each on
+in a cloud browser. The tests are defined in **`testerarmy/tests.mjs`** (56, one or more per area of the app, each on
 a desktop, tablet or phone screen) and copied into TesterArmy with `pnpm testerarmy:sync`, so they're reviewed with
 the code. Where the agent can't see or do something itself, a `javascript` step does it: hiding the native file
 pickers and handing the app a file, recording downloads, reading CSS classes and browser storage, measuring contrast.

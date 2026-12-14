@@ -142,9 +142,11 @@ export function tidyLayout(
 
   const tidied = edges.map((edge) => {
     if (!known.has(edge.source) || !known.has(edge.target)) return { ...edge };
-    const { bend, runs, ...rest } = edge;
+    const { bend, runs, endRuns, labelOffset, ...rest } = edge;
     void bend;
     void runs;
+    void endRuns;
+    void labelOffset;
     return { ...rest, ...suggestConnectionSides(laidOut, edge.source, edge.target) };
   });
   return { nodes: laidOut, edges: tidied };

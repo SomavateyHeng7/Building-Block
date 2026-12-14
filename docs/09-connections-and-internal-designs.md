@@ -24,7 +24,7 @@ the canvas and the file reader all refuse a line to one.
 - Drag from one of a component's four dots (handles) to another component. `ConnectionMode.Loose` means any dot can
   start or end a connection. The sides are stored (`sourceSide`, `targetSide`); see **Sides** below for when they
   change. A dot catches the line from 36 px away (`connectionRadius`). While dragging, the line is drawn as the
-  connection it will become (`edges/ConnectionPreview.tsx`: same shape and arrowhead; dashed while loose, solid once
+  connection it will become (`edges/ConnectionPreview.tsx`: right angles, same arrowhead; dashed while loose, solid once
   it has caught a dot, red where it isn't allowed), so nothing changes shape when it's let go.
 - Let go away from any dot, it works like the quick-add arrows (`handleConnectEnd` in `Canvas.tsx`): on a component
   it connects to it on the facing sides (the component is outlined while the line is over it); on a container or
@@ -56,24 +56,48 @@ stream).
 (one way, both ways, none), and line style (dashed for asynchronous calls). Reverse swaps the ends. The canvas
 caption is "What flows · Protocol" (`connectionCaption`).
 
-**Routing:** *Route* picks right angles (`step`), curved or straight. New connections are curved, except on
-flowchart canvases (`isFlowchart`), which keep right angles; connections saved without a shape are right-angled.
+**Routing:** *Route* picks right angles (`step`), curved or straight. New connections are right-angled (no `shape`
+stored), as in Visio, so their runs can be dragged; connections saved without a shape are right-angled too.
 
-**Moving runs (as in Visio):** a selected line drawn in runs (right-angled, or routed around components) shows a
-blue bar on each straight run it can move: all but the first and last, which leave and enter the boxes
-(`edges/ConnectionEdge.tsx`, geometry in `layout/runs.ts`, tested). Dragging a bar moves its run across itself (a
-sideways run up and down) and stores `runs`, the offset of every movable run from where it's drawn by default, in
-whole pixels, coalesced into one undo step per drag. The corner two moved runs share moves both ways, so the line
-stays right-angled. A right-angled line's corners are read from React Flow's own path (`stepCorners`), so a line
-looks the same the moment its first run is moved. Offsets are relative, so moved runs stay moved when components
-move; when the line changes shape (an end turns to another side) offsets past its runs are ignored. Reversing a line
-reverses its runs; moving an end or putting a component in it drops them.
+- **Why not curved by default any more:** a curved line has no runs to grab, only a dot to bend its middle, so most
+  new lines couldn't be moved the way Visio users expect. Curved stays one click away.
+
+**Moving runs (as in Visio):** press on any straight run of a line and drag it; no need to select the line first.
+Every run has an invisible 16 px grab strip (`bb-line-grab`) with a resize cursor; pointing at one shows it as a
+soft blue band and turns the line blue, so it's clear what a drag will take. A line without runs (curved, straight)
+can be grabbed anywhere and moves its middle (the dot's `bend`, below). The drag starts after 3 screen px, so a
+click still just selects the line and a double-click still types its caption; the line is selected once it moves. A
+selected line drawn in runs (right-angled, or routed around components) also shows a blue bar on every run
+(`edges/ConnectionEdge.tsx`, geometry in `layout/runs.ts`, tested). Dragging a run moves it across itself (a
+sideways run up and down). Inner runs store `runs`, the offset of each from where it's drawn by default; the first
+and last store `endRuns`: a 16 px stub (`END_STUB`, at most half the run) stays square to the box's side and the
+run moves off it, joined by a new piece (`applyEndRuns`), so an L-shaped line can be pulled into a Z and a straight
+one stepped aside. Offsets are whole pixels, and a drag is one undo step however long it pauses (see
+[undo](05-diagram-store-and-undo.md)). The corner two moved runs share moves both ways, so the line stays
+right-angled. A right-angled line's corners are read from React Flow's own path (`stepCorners`), so a line looks
+the same the moment its first run is moved. Offsets are relative, so moved runs stay moved when components move;
+when the line changes shape (an end turns to another side) offsets past its runs are ignored. Reversing a line
+reverses its runs and swaps its end runs; moving an end or putting a component in it drops them.
+
+**Snapping:** a dragged run snaps (`snapRun`, within 6 screen px) to the line's other runs and ends, its own
+starting place and the centres of its two components and of components within 160 px of the line (`SNAP_NEAR`), so a kink can be taken out or a line lined up with a box without
+hunting for the pixel. Hold **Alt** to place it freely. Targets are taken when the drag starts, so the run doesn't
+snap to itself.
+
+- **Why only nearby components:** on a big canvas, every box's centre is a target somewhere, and a run would catch
+  on boxes nobody was lining up with.
+
+**Caption:** moving the first or last run keeps the caption where it was on its own run (`followRun`), moving with
+that run if it sits on it, rather than working out a new middle and jumping to another run.
+
+**Keyboard:** a selected line's bars are buttons, reached with Tab; the arrow keys across a bar's run move it 1 px
+(Shift: 10), like nudging a box, and double-click (or **Reset line**) puts the line back.
 
 Lines without a run to move (curved, straight, a single corner) keep a blue dot just above the label instead:
 dragging it stores `bend`, the offset of the line's middle, and `connectionPath` in `flowAdapter.ts` moves a
 right-angled line's middle segment there, and curved and straight lines pass through it. An older right-angled line
 with a `bend` (files, templates) is drawn as before; its first run moved turns the bend into `runs`
-(`runsBetween`), so nothing jumps. Double-clicking a bar or the dot, or **Reset line**, removes both.
+(`runsBetween`), so nothing jumps. Double-clicking a bar or the dot, or **Reset line**, removes all of them (`bend`, `runs`, `endRuns`).
 
 - **Why an offset, not a fixed waypoint:** a waypoint in canvas coordinates is left behind when a component moves;
   an offset from the default middle moves with the line.
@@ -89,6 +113,49 @@ with a `bend` (files, templates) is drawn as before; its first run moved turns t
     the ones that were already wrong change. Earlier, avoidance was left out for this reason; deciding per line
     keeps that promise.
 - The dot is only drawn on a selected line, and exports clear the selection, so it never appears in pictures.
+
+**Moving an end:** a selected line shows a white dot with a blue ring at each end, 10 screen px out from the box so
+it isn't under the box's own dot (`bb-line-end`, in `ConnectionEdge.tsx`). Drag it, with mouse, pen or finger: the
+line it will become is drawn dashed from the end that stays, solid once it has caught something. Let go on a box's
+dot (caught from 36 px, like drawing a line) to join that side, or on a box itself to join it on the sides that face
+each other (`suggestConnectionSides`); anywhere else the end goes back. Either way it's `reconnectConnection`, one
+undo step. React Flow's own end dragging is off (`edgesReconnectable={false}`). From the keyboard, a focused end dot's
+arrow keys move that end to that side of its component (↑ top, → right, ↓ bottom, ← left).
+
+- **Why our own handles, not React Flow's:** its grab spots only answer a mouse (not touch), shrink with zoom, and
+  sit where the line would end before lines side by side are spread apart. Its drop on empty canvas also ran the
+  "add a connected component" code for new lines.
+- **Handles stay the same size on screen** at any zoom (scaled by 1/zoom): the bars, the dot and the end dots. They
+  sit above lines and boxes (`HANDLE_Z`), as a selected line's own grab strips would otherwise cover them.
+
+**Moving the caption:** drag a line's caption off the middle of the line, selected or not (as in Visio's text
+block); it's stored as `labelOffset`, relative to the line's middle, so it moves with the line. Within 6 screen px of
+the middle it snaps back (Alt: freely). A selected line's bars keep out of the caption's box so it can still be
+grabbed. **Reset line**, or double-clicking a bar, puts it back too. Putting a component in the line drops it.
+
+**Line menu:** right-click a line (or press the context-menu key, or Shift+F10, with it focused) for *Type caption*,
+the route (*Right angles*, *Curved*, *Straight*), *Reverse direction*, *Reset line* and *Delete*
+(`edges/EdgeMenu.tsx`). It's a menu for the keyboard too: focus starts on the first item, the arrow keys, Home and
+End move, Esc closes and gives focus back to the line. It closes on a press elsewhere, scrolling or zooming. Not in
+View mode.
+
+**Line hops (Visio's line jumps):** where a sideways run of a right-angled line crosses an upright run of another, the
+sideways one hops over it in a half circle 5 px across each way (`layout/hops.ts`, tested). Each right-angled line
+shares its corners (`edges/drawnLines.ts`) and works out its own hops from the others, so it only redraws when its own
+hops change: changes are gathered and shared once per moment (a microtask), and upright runs are indexed by x once per
+change, so a moved component's lines don't each make every line work its hops out again. Hops keep clear of corners and of where a line ends, and two too close together become one. Curves
+and straight lines neither hop nor are hopped over. Hops are drawn in exports, as on screen; `samplePath` reads them
+as straight, so a hopped line is still found under a dropped component.
+
+**Grab strips and boxes:** a line's grab strips have a hole wherever a component is, so a line passing over a box
+never takes a press meant for the box. One clip path serves every line (`edges/GrabHoles.tsx`), worked out once per
+change of the components.
+
+**Big diagrams:** each line watches only the components near it (`boxesNear` in `edges/componentBoxes.ts`: within
+`NEAR_LINE`, 440 px, of the box between its ends, found through a 400 px grid and kept per nodes array), as a string.
+So when a component moves, only the lines near it redraw and are tested and routed around boxes again; before, every
+line was, against every component. Measured on a production build with a 1,000-component tab, 40 moves of a
+component took 2.1 s, against 3.7 s before these changes.
 
 **Putting a component in a line (Visio's connector splitting):** drop a component on a line, dragged from the
 panel or moved on the canvas, and it goes in the middle: A→B becomes A→it→B (`spliceConnection`). The first half

@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { suggestConnectionSides } from "@/lib/diagram/layout/layout";
-import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, notePointerDown, notePointerUp, useDiagramStore } from "@/lib/diagram/store";
 import { parseDiagram } from "@/lib/diagram/validate";
 import { createBlankDiagram, defaultLabel } from "@/lib/diagram/factory";
 import { historyKey } from "@/lib/diagram/layout/flowAdapter";
@@ -40,6 +40,26 @@ describe("reading connections from a file", () => {
     const { diagram, fixes } = parseDiagram(fileWith([block("a"), block("b")], undefined));
     expect(diagram.sections[0].edges).toBeUndefined();
     expect(fixes).toEqual([]);
+  });
+
+  it("keeps a moved caption, rounded, and drops one that isn't moved or can't be read", () => {
+    const edges = [
+      { id: "e1", source: "a", target: "b", labelOffset: { x: 12.4, y: -30 } },
+      { id: "e2", source: "b", target: "a", labelOffset: { x: 0, y: 0 } },
+      { id: "e3", source: "a", target: "b", sourceSide: "top", targetSide: "top", labelOffset: { x: "far" } },
+    ];
+    const { diagram } = parseDiagram(fileWith([block("a"), block("b")], edges));
+    expect(diagram.sections[0].edges!.map((edge) => edge.labelOffset)).toEqual([{ x: 12, y: -30 }, undefined, undefined]);
+  });
+
+  it("keeps moved first and last runs, rounded, and drops ones that move nothing", () => {
+    const edges = [
+      { id: "e1", source: "a", target: "b", endRuns: [12.4, -3] },
+      { id: "e2", source: "b", target: "a", endRuns: [0, 0] },
+      { id: "e3", source: "a", target: "b", sourceSide: "top", targetSide: "top", endRuns: "no" },
+    ];
+    const { diagram } = parseDiagram(fileWith([block("a"), block("b")], edges));
+    expect(diagram.sections[0].edges!.map((edge) => edge.endRuns)).toEqual([[12, -3], undefined, undefined]);
   });
 
   it("keeps valid connections and their details", () => {
@@ -112,7 +132,7 @@ describe("connections in the editor", () => {
     const id = store().addConnection({ source: a, target: b, sourceSide: "right", targetSide: "left" });
     expect(id).not.toBeNull();
     // Drawn on the facing sides, so it follows the components.
-    expect(active().edges).toEqual([{ id, source: a, target: b, sourceSide: "right", targetSide: "left", autoSides: true, shape: "curved" }]);
+    expect(active().edges).toEqual([{ id, source: a, target: b, sourceSide: "right", targetSide: "left", autoSides: true }]);
     expect(store().selectedEdgeId).toBe(id);
     expect(store().selectedNodeIds).toEqual([]);
   });
@@ -122,7 +142,7 @@ describe("connections in the editor", () => {
     const container = store().selectedNodeIds[0];
     const id = store().addConnection({ source: a, target: container, sourceSide: "bottom", targetSide: "top" });
     expect(id).not.toBeNull();
-    expect(active().edges).toEqual([{ id, source: a, target: container, sourceSide: "bottom", targetSide: "top", autoSides: true, shape: "curved" }]);
+    expect(active().edges).toEqual([{ id, source: a, target: container, sourceSide: "bottom", targetSide: "top", autoSides: true }]);
   });
 
   it("drops a container's connections when the container is deleted, keeping its components'", () => {
@@ -138,7 +158,7 @@ describe("connections in the editor", () => {
     const id = store().addConnection({ source: a, target: b, sourceSide: "right", targetSide: "left" })!;
     store().updateConnection(id, { bend: { x: 16, y: 8 }, label: "Orders" });
     expect(store().reconnectConnection(id, { source: a, target: c, sourceSide: "bottom", targetSide: "top" })).toBe(true);
-    expect(active().edges).toEqual([{ id, source: a, target: c, sourceSide: "bottom", targetSide: "top", label: "Orders", shape: "curved" }]);
+    expect(active().edges).toEqual([{ id, source: a, target: c, sourceSide: "bottom", targetSide: "top", label: "Orders" }]);
     store().undo();
     expect(active().edges![0]).toMatchObject({ target: b, bend: { x: 16, y: 8 } });
   });
@@ -169,7 +189,7 @@ describe("connections in the editor", () => {
     const [first, second] = active().edges!;
     expect(first).toMatchObject({ id, source: a, target: middle, label: "Orders", protocol: "REST", style: "dashed", direction: "both", autoSides: true });
     expect(first.bend).toBeUndefined();
-    expect(second).toMatchObject({ source: middle, target: b, style: "dashed", direction: "both", shape: "curved", autoSides: true });
+    expect(second).toMatchObject({ source: middle, target: b, style: "dashed", direction: "both", autoSides: true });
     expect(second.label).toBeUndefined();
     expect(second.protocol).toBeUndefined();
     // The sides face the components.
@@ -214,6 +234,66 @@ describe("connections in the editor", () => {
     store().updateConnection(id, { runs: [5] });
     expect(store().spliceConnection(id, a)).toBe(true);
     expect(active().edges!.every((edge) => edge.runs === undefined)).toBe(true);
+  });
+
+  it("reverses moved first and last runs too, and drops them with the rest", () => {
+    const id = store().addConnection({ source: a, target: b })!;
+    store().updateConnection(id, { endRuns: [12, -8] });
+    store().reverseConnection(id);
+    expect(active().edges![0].endRuns).toEqual([-8, 12]);
+    expect(store().reconnectConnection(id, { source: b, target: c })).toBe(true);
+    expect(active().edges![0].endRuns).toBeUndefined();
+    store().updateConnection(id, { endRuns: [5, 0], labelOffset: { x: 0, y: 20 } });
+    store().reverseConnection(id);
+    expect(active().edges![0].labelOffset).toEqual({ x: 0, y: 20 });
+    expect(store().spliceConnection(id, a)).toBe(true);
+    expect(active().edges!.every((edge) => edge.endRuns === undefined && edge.labelOffset === undefined)).toBe(true);
+  });
+
+  describe("a drag is one undo step", () => {
+    afterEach(() => {
+      notePointerUp();
+      vi.useRealTimers();
+    });
+
+    it("however long it pauses, while the pointer is held", () => {
+      vi.useFakeTimers();
+      const id = store().addConnection({ source: a, target: b })!;
+      notePointerDown();
+      store().updateConnection(id, { runs: [10] });
+      vi.advanceTimersByTime(5000);
+      store().updateConnection(id, { runs: [20] });
+      notePointerUp();
+      store().undo();
+      expect(active().edges![0].runs).toBeUndefined();
+    });
+
+    it("and a new press starts a new step, even straight after the last", () => {
+      const id = store().addConnection({ source: a, target: b })!;
+      notePointerDown();
+      store().updateConnection(id, { runs: [10] });
+      notePointerUp();
+      notePointerDown();
+      store().updateConnection(id, { runs: [20] });
+      notePointerUp();
+      store().undo();
+      expect(active().edges![0].runs).toEqual([10]);
+    });
+
+    it("while edits without a press still join within the time window (typing)", () => {
+      vi.useFakeTimers();
+      const id = store().addConnection({ source: a, target: b })!;
+      vi.advanceTimersByTime(2000);
+      store().updateConnection(id, { label: "O" });
+      vi.advanceTimersByTime(100);
+      store().updateConnection(id, { label: "Or" });
+      vi.advanceTimersByTime(2000);
+      store().updateConnection(id, { label: "Ord" });
+      store().undo();
+      expect(active().edges![0].label).toBe("Or");
+      store().undo();
+      expect(active().edges![0].label).toBeUndefined();
+    });
   });
 
   it("undoes and redoes adding a connection", () => {

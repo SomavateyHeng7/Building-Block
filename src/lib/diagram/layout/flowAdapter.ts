@@ -20,6 +20,10 @@ export interface ConnectionEdgeData extends Record<string, unknown> {
   bend?: Position;
   /** How far each run of a right-angled line is moved (`DiagramEdge.runs`). */
   runs?: number[];
+  /** How far the first and last runs are moved (`DiagramEdge.endRuns`). */
+  endRuns?: [number, number];
+  /** How far the caption is moved off the middle of the line (`DiagramEdge.labelOffset`). */
+  labelOffset?: Position;
   /** Set when other connections would be drawn on top of this one: how far to move each end clear of them. */
   shift?: EndShift;
 }
@@ -158,7 +162,7 @@ export function toFlowEdges(
       targetHandle: edge.targetSide ?? null,
       type: "connection",
       ariaLabel: `Connection from ${names?.get(edge.source) ?? "a component"} to ${names?.get(edge.target) ?? "a component"}${caption ? `: ${caption}` : ""}`,
-      data: { shape: edge.shape ?? "step", ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(shift ? { shift } : {}) },
+      data: { shape: edge.shape ?? "step", ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(edge.endRuns ? { endRuns: edge.endRuns } : {}), ...(edge.labelOffset ? { labelOffset: edge.labelOffset } : {}), ...(shift ? { shift } : {}) },
       selected: edge.id === selectedId,
       interactionWidth: 24,
       label: caption || undefined,
