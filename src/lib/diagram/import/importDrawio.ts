@@ -69,6 +69,21 @@ export function plainLabel(value: string): string {
     .trim();
 }
 
+/**
+ * A draw.io line's colour, thickness and arrowheads. Black is draw.io's default look, so it's left to the theme's
+ * grey (black lines vanish in dark mode); a stroke of 1 is the usual weight.
+ */
+function edgeLook(style: Map<string, string>): Pick<DiagramEdge, "color" | "weight" | "arrowhead"> {
+  const color = hex(style.get("strokeColor"));
+  const width = Number(style.get("strokeWidth"));
+  const arrow = style.get("endArrow") ?? style.get("startArrow");
+  return {
+    ...(color && color !== "#000000" ? { color } : {}),
+    ...(width > 3 ? { weight: "heavy" as const } : width >= 2 ? { weight: "thick" as const } : width > 0 && width < 1 ? { weight: "thin" as const } : {}),
+    ...(arrow === "open" || arrow === "openThin" ? { arrowhead: "open" as const } : {}),
+  };
+}
+
 function hex(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const color = value.trim().toLowerCase();
@@ -331,6 +346,7 @@ function convertPage(
       ...(hasStart && hasEnd ? { direction: "both" as const } : !hasStart && !hasEnd ? { direction: "none" as const } : {}),
       ...(cell.style.get("dashed") === "1" ? { style: "dashed" as const } : {}),
       shape: edgeStyle && STEP_STYLES.has(edgeStyle) ? "step" : cell.style.get("curved") === "1" ? "curved" : "straight",
+      ...edgeLook(cell.style),
     });
   }
 

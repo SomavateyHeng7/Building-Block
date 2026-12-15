@@ -84,7 +84,14 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `canvas/edges/GrabHoles.tsx` | The one clip path that gives every line's grab strips a hole wherever a component is |
 | `canvas/edges/handlePlacement.ts` | Where a run's handle goes: its middle, or clear of the caption |
 | `canvas/edges/EdgeMenu.tsx` | The menu a line opens on right-click: caption, route, reverse, reset, delete |
-| `canvas/edges/drawnLines.ts` | Every right-angled line's corners as drawn, shared so lines can hop where they cross |
+| `canvas/CanvasMenu.tsx` | The menu a box (or the selection) and the empty canvas open on right-click: rename, clipboard, front/back, group, add here |
+| `canvas/ZoomControls.tsx` | The zoom bar (−, percentage with its menu of levels and fits, +, fit), the zoom shortcuts, and the zoom actions they share |
+| `canvas/nodes/renameRequest.ts` | Asks a box to open its name for typing (the menu's Rename, F2) |
+| `shared/presentation.ts` | Presentation mode's state: start (full screen), stop, move between tabs |
+| `PresentBar.tsx` | The bar at the bottom of a presentation: tab, back, next, Exit |
+| `shared/ContextMenu.tsx` | The shell every right-click menu uses: placing, focus, ↑ ↓ Home End, closing |
+| `canvas/edges/drawnLines.ts` | Every line as drawn (corners, or points along a curve), shared so lines can hop where they cross |
+| `canvas/edges/groupDrag.ts` | A drag of one of several selected lines, shared so the others move with it |
 | `canvas/edges/ConnectionPreview.tsx` | The line drawn while dragging out a new connection, shaped like the one it becomes |
 | `canvas/edges/splice.ts` | Dropping a component on a line: which line it would go in, while dragging |
 | `canvas/edges/edgeEditing.ts` | Which connection's caption is being typed on the canvas |
@@ -121,6 +128,7 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/persistence/file.ts` | File store, open/save/autosave support, dirty tracking, downloads, file names ([files](06-files-saving-and-unsaved-changes.md)) |
 | `diagram/validate.ts` | Parsing and repairing files |
 | `diagram/factory.ts` | Ids, blank diagrams and tabs, default labels |
+| `diagram/features/customIcons.ts` | The diagram's own icons: reading them from a file, turning an upload into a small PNG, and naming any icon |
 | `diagram/features/defaultLegend.ts` | The default legend |
 | `diagram/palette.ts` | Named colours, colour names, next colour, parsing colour codes, readable text colour |
 | `diagram/shapes.ts` | The flowchart shapes: meaning, usual size, default name, SVG outline, label inset; `isFlowchart` |

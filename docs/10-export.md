@@ -71,7 +71,7 @@ stem: `plan` (single tab), `plan-current` (several tabs), `plan-current-orders-i
 | --- | --- |
 | PNG, SVG | One per non-empty chosen view: `<stem>.png` |
 | Interactive viewer | Same as PDF: bundled (or a single view) is **one** `.html` with a tab per view; separate is one per view. Built from each view's SVG, embedded as an `<img>` data address so a diagram can't run script in the page; the page's own script and styles are inline and call nothing external. |
-| PDF | Bundled (or a single view): **one** PDF with a page per view, `<diagram>.pdf` (or `<stem>.pdf` for one view). Separate: one per view. |
+| PDF | Bundled (or a single view): **one** PDF with a page per view, `<diagram>.pdf` (or `<stem>.pdf` for one view). Separate: one per view. **Paper** (remembered with the other choices): *Fit to diagram* (each page is its picture's size, nothing scaled) or A4, A3, Letter, Legal, turned automatically (landscape for a wide picture) or as chosen; the picture is scaled to fit inside half-inch margins, centred, never cropped, and at most 2× (pictures are rendered at 2×, so no further before they blur). `pdfPageLayout` in `export.ts` works it out (tested). |
 | Component list | `<diagram>-components.csv` |
 | Connection list | `<diagram>-connections.csv` |
 | Diagram file | `<diagram>.json` |

@@ -136,9 +136,13 @@ export function numberedCaption(edge: Pick<DiagramEdge, "label" | "protocol" | "
  * With `marks`, changed connections are drawn in their change's colour. With `numbered`, each connection's step
  * number is shown in front of its text. Connections that would lie on top of each other are moved apart.
  */
+/** Each weight's stroke width in canvas pixels. */
+export const LINE_WEIGHTS = { thin: 1, normal: 1.75, thick: 3, heavy: 4.5 } as const;
+
 export function toFlowEdges(
   edges: DiagramEdge[],
-  selectedId: string | null,
+  /** The selected connection, or every selected one. */
+  selected: string | null | ReadonlySet<string>,
   dark: boolean,
   marks?: ChangeMarks | null,
   numbered = false,
@@ -146,12 +150,17 @@ export function toFlowEdges(
   names?: ReadonlyMap<string, string>,
 ): FlowEdge[] {
   const shifts = parallelShifts(edges);
+  const isSelected = (id: string) => (typeof selected === "string" || selected === null ? id === selected : selected.has(id));
   return edges.map((edge) => {
     const change = marks?.edges.get(edge.id);
-    const color = change ? CHANGE_COLORS[change] : dark ? "#a1a1aa" : "#52525b";
+    // A comparison's colours win over the line's own while it's shown.
+    const color = change ? CHANGE_COLORS[change] : (edge.color ?? (dark ? "#a1a1aa" : "#52525b"));
     const direction = edge.direction ?? "forward";
-    const width = edge.id === selectedId || change ? 2.5 : 1.75;
-    const marker = { type: MarkerType.ArrowClosed, color, width: 16, height: 16 };
+    const weight = LINE_WEIGHTS[edge.weight ?? "normal"];
+    const width = isSelected(edge.id) || change ? Math.max(weight + 0.75, 2.5) : weight;
+    // Markers are sized in line widths, so they're scaled back to grow only a little with a thicker line.
+    const size = Math.round(16 * Math.sqrt(1.75 / width) * 10) / 10;
+    const marker = { type: edge.arrowhead === "open" ? MarkerType.Arrow : MarkerType.ArrowClosed, color, width: size, height: size };
     const caption = numberedCaption(edge, numbered);
     const shift = shifts.get(edge.id);
     return {
@@ -163,7 +172,7 @@ export function toFlowEdges(
       type: "connection",
       ariaLabel: `Connection from ${names?.get(edge.source) ?? "a component"} to ${names?.get(edge.target) ?? "a component"}${caption ? `: ${caption}` : ""}`,
       data: { shape: edge.shape ?? "step", ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(edge.endRuns ? { endRuns: edge.endRuns } : {}), ...(edge.labelOffset ? { labelOffset: edge.labelOffset } : {}), ...(shift ? { shift } : {}) },
-      selected: edge.id === selectedId,
+      selected: isSelected(edge.id),
       interactionWidth: 24,
       label: caption || undefined,
       labelBgPadding: [6, 3] as [number, number],
@@ -174,9 +183,9 @@ export function toFlowEdges(
       markerEnd: direction === "none" ? undefined : marker,
       markerStart: direction === "both" ? marker : undefined,
       style: {
-        stroke: edge.id === selectedId ? "#2563eb" : color,
+        stroke: isSelected(edge.id) ? "#2563eb" : color,
         strokeWidth: width,
-        strokeDasharray: edge.style === "dashed" ? "7 5" : undefined,
+        strokeDasharray: edge.style === "dashed" ? `${Math.round(weight * 4)} ${Math.round(weight * 3)}` : undefined,
       },
     };
   });

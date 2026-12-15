@@ -1,9 +1,9 @@
 "use client";
 
-import { memo, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Handle, NodeResizer, Position, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
-import { componentIcon } from "@/lib/diagram/features/componentIcons";
+import { iconLook } from "@/lib/diagram/features/customIcons";
 import { shapeInfo } from "@/lib/diagram/shapes";
 import { MIN_NODE_SIZE } from "@/lib/diagram/layout/layout";
 import { defaultLabel } from "@/lib/diagram/factory";
@@ -13,6 +13,7 @@ import type { BlockNodeData, ConnectionSide } from "@/lib/diagram/types";
 import { showDetails } from "@/components/editor/shared/detailsPanel";
 import { CommentMarker } from "./CommentMarker";
 import { useReadOnly } from "@/components/editor/shared/viewMode";
+import { useRenameRequested } from "./renameRequest";
 import { useIsFlowchart } from "../flowchartView";
 
 export type BlockFlowNode = Node<BlockNodeData, "block">;
@@ -32,11 +33,19 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
   const [editing, setEditing] = useState(false);
   // Escape leaves the name as it was; the blur that follows must not save what was typed.
   const cancelled = useRef(false);
+  // The right-click menu's Rename, or F2, opens it as double-clicking does.
+  const startEditing = useCallback(() => {
+    if (readOnly) return;
+    cancelled.current = false;
+    setEditing(true);
+  }, [readOnly]);
+  useRenameRequested(id, startEditing);
 
   const entry = legend.find((candidate) => candidate.key === data.colorKey);
   const entryColor = entry?.color;
   const color = entryColor ?? "#ffffff";
-  const icon = componentIcon(data.icon);
+  const customIcons = useDiagramStore((state) => state.diagram.icons);
+  const icon = iconLook(data.icon, customIcons);
   const shape = data.shape ?? "process";
   const outline = selected ? "#2563eb" : "rgba(0,0,0,0.25)";
   const corners = shape === "terminal" ? "rounded-full px-3" : "rounded";
@@ -108,7 +117,10 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
         />
       ) : (
         <span className="relative flex min-w-0 items-center gap-1.5 px-1">
-          {icon && <ComponentIcon path={icon.path} label={icon.label} />}
+          {icon?.path && <ComponentIcon path={icon.path} label={icon.label} />}
+          {/* A data address, so there is nothing for the framework's image loader to optimise. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {icon?.image && <img src={icon.image} alt={icon.label} draggable={false} className="h-5 w-5 shrink-0 object-contain" />}
           <span className="flex min-w-0 flex-col leading-tight">
             <span>{data.label}</span>
             {showTechnology && data.technology && (

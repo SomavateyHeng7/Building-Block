@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { Handle, NodeResizer, NodeToolbar, Position, type Node, type NodeProps } from "@xyflow/react";
 import { defaultLabel } from "@/lib/diagram/factory";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
@@ -9,6 +9,7 @@ import type { ContainerNodeData, HeaderAlign, HeaderPosition } from "@/lib/diagr
 import { NotesMarker, SIDES } from "./BlockNode";
 import { CommentMarker } from "./CommentMarker";
 import { useReadOnly } from "@/components/editor/shared/viewMode";
+import { useRenameRequested } from "./renameRequest";
 
 export type ContainerFlowNode = Node<ContainerNodeData, "container">;
 
@@ -58,6 +59,13 @@ function ContainerNodeComponent({ id, data, selected }: NodeProps<ContainerFlowN
   const [editing, setEditing] = useState(false);
   // Escape leaves the name as it was; the blur that follows must not save what was typed.
   const cancelled = useRef(false);
+  // The right-click menu's Rename, or F2, opens it as double-clicking does.
+  const startEditing = useCallback(() => {
+    if (readOnly) return;
+    cancelled.current = false;
+    setEditing(true);
+  }, [readOnly]);
+  useRenameRequested(id, startEditing);
 
   const accentColor = legend.find((entry) => entry.key === data.colorKey)?.color;
   const headerPosition = data.headerPosition ?? "top";

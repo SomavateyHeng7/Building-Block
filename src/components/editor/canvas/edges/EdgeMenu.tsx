@@ -1,16 +1,16 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
+import { useEffect } from "react";
 import { create } from "zustand";
-import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, selectedEdgeIdsOf, useDiagramStore } from "@/lib/diagram/store";
 import type { ConnectionShape } from "@/lib/diagram/types";
 import { startEditingEdge } from "./edgeEditing";
+import ContextMenu, { MENU_ITEM as ITEM, MENU_KEYS as KEYS } from "../../shared/ContextMenu";
 
 /**
  * The menu a connection opens on right-click (or the context-menu key, or Shift+F10, with it focused), as in Visio:
  * the things done to a line most often, without going to the details panel. Kept outside the diagram: it's what's on
- * screen, not part of the file.
+ * screen, not part of the file. The shell (placing, focus, keys, closing) is `ContextMenu`.
  */
 export const useEdgeMenu = create<{ id: string | null; x: number; y: number }>()(() => ({ id: null, x: 0, y: 0 }));
 
@@ -23,16 +23,11 @@ export function closeEdgeMenu() {
   if (useEdgeMenu.getState().id) useEdgeMenu.setState({ id: null });
 }
 
-const ITEM =
-  "flex w-full min-h-0 items-center justify-between gap-4 rounded-md px-2 py-1.5 text-left text-sm text-zinc-800 hover:bg-zinc-100 focus:bg-zinc-100 focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-100 dark:hover:bg-zinc-800 dark:focus:bg-zinc-800";
-const KEYS = "text-[11px] text-zinc-500";
 const ROUTES: { shape: ConnectionShape; label: string }[] = [
   { shape: "step", label: "Right angles" },
   { shape: "curved", label: "Curved" },
   { shape: "straight", label: "Straight" },
 ];
-/** Room kept between the menu and the window's edges. */
-const MARGIN = 8;
 
 export default function EdgeMenu() {
   const { id, x, y } = useEdgeMenu();
@@ -41,41 +36,14 @@ export default function EdgeMenu() {
   const updateConnection = useDiagramStore((state) => state.updateConnection);
   const reverseConnection = useDiagramStore((state) => state.reverseConnection);
   const deleteConnections = useDiagramStore((state) => state.deleteConnections);
-  const menu = useRef<HTMLDivElement>(null);
+  // Opened on one of several selected lines, Delete removes them all, as the Delete key does.
+  const together = useDiagramStore((state) => (id && selectedEdgeIdsOf(state).includes(id) ? selectedEdgeIdsOf(state).length : 1));
   const open = !!id && !!edge;
 
   // Gone with the line, or once another thing is selected.
   useEffect(() => {
     if (id && (!edge || selectedEdgeId !== id)) closeEdgeMenu();
   }, [id, edge, selectedEdgeId]);
-
-  // Kept inside the window, then focused on its first item, so the keyboard can go straight on.
-  useLayoutEffect(() => {
-    const element = menu.current;
-    if (!open || !element) return;
-    const box = element.getBoundingClientRect();
-    element.style.left = `${Math.max(MARGIN, Math.min(x, window.innerWidth - box.width - MARGIN))}px`;
-    element.style.top = `${Math.max(MARGIN, Math.min(y, window.innerHeight - box.height - MARGIN))}px`;
-    element.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')?.focus();
-  }, [open, x, y]);
-
-  // Pressing elsewhere, scrolling, zooming or resizing closes it.
-  useEffect(() => {
-    if (!open) return;
-    function handlePointerDown(event: PointerEvent) {
-      if (!menu.current?.contains(event.target as Node)) closeEdgeMenu();
-    }
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("wheel", closeEdgeMenu, { passive: true });
-    window.addEventListener("resize", closeEdgeMenu);
-    window.addEventListener("blur", closeEdgeMenu);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("wheel", closeEdgeMenu);
-      window.removeEventListener("resize", closeEdgeMenu);
-      window.removeEventListener("blur", closeEdgeMenu);
-    };
-  }, [open]);
 
   if (!open || !id || !edge) return null;
   const shape = edge.shape ?? "step";
@@ -88,41 +56,8 @@ export default function EdgeMenu() {
     action();
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    // The canvas's own keys (Delete, arrows, shortcuts) stay out of the way while the menu is open.
-    event.stopPropagation();
-    if (event.key === "Escape") {
-      event.preventDefault();
-      run(() => {});
-      return;
-    }
-    if (event.key === "Tab") {
-      closeEdgeMenu();
-      return;
-    }
-    const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next =
-      event.key === "ArrowDown" ? (at + 1) % items.length
-      : event.key === "ArrowUp" ? (at - 1 + items.length) % items.length
-      : event.key === "Home" ? 0
-      : event.key === "End" ? items.length - 1
-      : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    items[next]?.focus();
-  }
-
-  return createPortal(
-    <div
-      ref={menu}
-      role="menu"
-      aria-label="Connection"
-      className="fixed z-[300] w-56 rounded-lg border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
-      style={{ left: x, top: y }}
-      onKeyDown={handleKeyDown}
-      onContextMenu={(event) => event.preventDefault()}
-    >
+  return (
+    <ContextMenu x={x} y={y} label="Connection" onClose={(byKeyboard) => (byKeyboard ? run(() => {}) : closeEdgeMenu())}>
       <button type="button" role="menuitem" className={ITEM} onClick={() => run(() => startEditingEdge(id))}>
         Type caption <span className={KEYS}>Enter</span>
       </button>
@@ -158,11 +93,10 @@ export default function EdgeMenu() {
         type="button"
         role="menuitem"
         className={`${ITEM} mt-1 border-t border-zinc-200 pt-2 text-red-600 dark:border-zinc-700 dark:text-red-400`}
-        onClick={() => run(() => deleteConnections([id]))}
+        onClick={() => run(() => deleteConnections(together > 1 ? selectedEdgeIdsOf(useDiagramStore.getState()) : [id]))}
       >
-        Delete <span className={KEYS}>Delete</span>
+        {together > 1 ? `Delete ${together} lines` : "Delete"} <span className={KEYS}>Delete</span>
       </button>
-    </div>,
-    document.body,
+    </ContextMenu>
   );
 }

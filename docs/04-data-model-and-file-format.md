@@ -27,7 +27,7 @@ classDiagram
   class DiagramNode { id; type "container"|"block"|"text"; position; size; parentId?; zIndex?; data }
   class ContainerNodeData { kind "container"; label; colorKey?; details; header/outline style }
   class BlockNodeData { kind "block"; label; colorKey?; containerId; details; icon?; shape?; detail?: ComponentDetail }
-  class TextNodeData { kind "text"; label; fontSize?; align?; bold? }
+  class TextNodeData { kind "text"; label; fontSize?; align?; bold?; legend? }
   class ComponentDetail { nodes: DiagramNode[]; edges?: DiagramEdge[] }
   class DiagramEdge { id; source; target; sourceSide?; targetSide?; autoSides?; label?; protocol?; description?; direction?; style? }
   Diagram "1" *-- "many" LegendEntry
@@ -57,6 +57,7 @@ classDiagram
 | `showTechnology` | Show `[technology]` under component names. Absent means `true`. | Optional so older files keep their default. |
 | `comments` | `{ id, targetId, author, text, createdAt, resolved? }`. `targetId` is a node or connection id on any tab or internal design. At most 5,000. | Optional, no version bump. Review notes travel with the file; there is no server, so `author` is just the name typed. Comments that are empty, repeated or about something no longer there are dropped on open, with a note. |
 | `checkpoints` | `{ id, name, createdAt, snapshot }`, oldest first, at most 20. `snapshot` is `{ name, legend, sections, branding? }`, read with the same checks as an opened file. | Optional, no version bump. Version history without a server. Each one is a full copy, so files grow; the history dialog shows how much each adds. Restoring replaces name, legend, tabs and branding; comments and other checkpoints stay. |
+| `icons` | `[{ key, label, image }]`, at most 60: icons added for this diagram. `key` is `custom-…`; `image` is a **PNG** data address (at most 60,000 characters; the editor draws every upload, PNG, JPEG, WebP or SVG, into a 48 px PNG). A component's `icon` may name one. | Optional, no version bump. Kept in the file like the logo, and PNG only for the same reason: an uploaded SVG is drawn onto a canvas and never stored, so a file can't carry script. Invalid icons are dropped with a note, and so is a component's `icon` naming one that isn't there. |
 | `branding` | `logo`: a PNG, JPEG or WebP **data address** (at most 400,000 characters; the editor scales logos down to about 96 px tall); `color`: `#rrggbb`. Added to the title bar of exported pictures, PDF pages and the viewer. | Optional, so no `schemaVersion` bump. Kept in the diagram file because the app stores nothing itself. SVG logos and web addresses are refused so a file can't smuggle script or make the export fetch anything. An invalid value is dropped with a note. |
 | `createdAt`, `updatedAt` | ISO timestamps. `updatedAt` changes on every edit (`touch()` in the store). | Informational. |
 
@@ -150,7 +151,8 @@ size and outline. An unknown shape is read as a box.
 A heading, caption or note written on the canvas: not a component, so it has no category, details, connections
 or internal design. Like a component it can sit in a container (`parentId`, position relative to it), so a caption
 moves with the container it labels. `label` holds the text **as written, line breaks included** (so search and compare
-read it like a name); `fontSize` (8–96 px, default 14), `align` (`left` default, `center`, `right`) and `bold` are
+read it like a name); `legend` (`used` or `all`) makes it a **legend box**: the text is its title, and under it are the
+legend's categories, those used on its canvas or all of them, drawn from the legend as it is now; `fontSize` (8–96 px, default 14), `align` (`left` default, `center`, `right`) and `bold` are
 optional. Text boxes are left out of the component list (CSV) and the document's component tables.
 
 ```json
@@ -179,6 +181,9 @@ never have their own `detail`. Absent until something is drawn in it, and remove
 | `bend` | `{ x, y }`: how far the line's middle is moved from where it's drawn by default, in canvas pixels. **Relative**, so the bend survives moving either component. Absent or `0,0` means no bend. | absent |
 | `runs` | Numbers: how far each movable run of a right-angled (or routed) line is moved across itself, in canvas pixels, in order along the line (first and last runs excluded). **Relative**, like `bend`, which it replaces on the line. | absent |
 | `labelOffset` | `{ x, y }`: how far the caption is moved off the middle of the line, in canvas pixels. **Relative**, so it moves with the line. | absent |
+| `color` | `#rrggbb`: the line's colour (a comparison shown on the canvas draws over it). | absent: the theme's grey |
+| `weight` | `thin` (1 px), `thick` (3 px) or `heavy` (4.5 px); dashes and arrowheads scale with it. | absent: normal, 1.75 px |
+| `arrowhead` | `open`: open arrowheads instead of filled ones. | absent: filled |
 | `endRuns` | Two numbers: how far the first and last runs are moved across themselves, in canvas pixels; a 16 px stub stays square to the box's side (a line of one run uses the first). **Relative**, like `runs`. | absent |
 
 ## Example file
@@ -299,7 +304,9 @@ throws `DiagramFileError`, whose message is shown to the user.
 | Size above 10,000 or position beyond ±100,000 | Capped. Larger values would stall rendering and export. | same note |
 | Detail fields (`technology` etc.) | Kept if text (numbers converted), trimmed; blanks dropped. | — |
 | `colorKey` not in the legend | Dropped (the node becomes unassigned). | — |
-| `icon` not a built-in key, or on a container | Dropped. | "removed N icons this version doesn't have" |
+| `icon` not a built-in key or a well-formed `custom-…` key, or on a container | Dropped. | "removed N icons this version doesn't have" |
+| `icon` naming one of the diagram's own icons that isn't in `icons` | Dropped. | "Removed N icons from components: the pictures weren't in the file." |
+| Connection `color` not `#rgb`/`#rrggbb`, `weight` not thin/thick/heavy, `arrowhead` not `open` | Dropped (defaults apply). | — |
 | Component `shape` not one of the flowchart shapes | Dropped (drawn as a box). | — |
 | Text box: text kept as written (line breaks too, up to 10,000 characters); `fontSize` rounded and kept to 8–96; `align` not `center`/`right`, or `bold` not `true` | Dropped (defaults apply). Size defaults to 160×32. A `parentId` that isn't a container is removed, as for a component. | — |
 | Section `look` (written by one earlier version for a draw.io look) | Ignored. | — |

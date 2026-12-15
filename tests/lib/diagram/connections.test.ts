@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { suggestConnectionSides } from "@/lib/diagram/layout/layout";
-import { getActiveSection, notePointerDown, notePointerUp, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, notePointerDown, notePointerUp, selectedEdgeIdsOf, useDiagramStore } from "@/lib/diagram/store";
 import { parseDiagram } from "@/lib/diagram/validate";
 import { createBlankDiagram, defaultLabel } from "@/lib/diagram/factory";
 import { historyKey } from "@/lib/diagram/layout/flowAdapter";
@@ -464,5 +464,53 @@ describe("defaultLabel", () => {
   it("names blank components and containers", () => {
     expect(defaultLabel("block")).toBe("Untitled");
     expect(defaultLabel("container")).toBe("Untitled Container");
+  });
+});
+
+describe("several selected connections", () => {
+  let lines: string[];
+
+  beforeEach(() => {
+    store().loadDiagram(createBlankDiagram());
+    const a = addBlock(0, 0);
+    const b = addBlock(300, 0);
+    const c = addBlock(0, 300);
+    lines = [store().addConnection({ source: a, target: b })!, store().addConnection({ source: a, target: c })!, store().addConnection({ source: b, target: c })!];
+    store().setSelectedEdge(lines[0]);
+  });
+
+  it("adds lines with a toggle and takes them out again, the last one picked shown in the panel", () => {
+    store().toggleSelectedEdge(lines[1]);
+    store().toggleSelectedEdge(lines[2]);
+    expect(selectedEdgeIdsOf(store())).toEqual(lines);
+    expect(store().selectedEdgeId).toBe(lines[2]);
+    store().toggleSelectedEdge(lines[2]);
+    expect(selectedEdgeIdsOf(store())).toEqual(lines.slice(0, 2));
+    expect(store().selectedEdgeId).toBe(lines[1]);
+  });
+
+  it("picking one line, or a component, ends the group", () => {
+    store().toggleSelectedEdge(lines[1]);
+    store().setSelectedEdge(lines[2]);
+    expect(selectedEdgeIdsOf(store())).toEqual([lines[2]]);
+    store().toggleSelectedEdge(lines[0]);
+    store().setSelection([active().nodes[0].id]);
+    expect(selectedEdgeIdsOf(store())).toEqual([]);
+    // A line selected some other way (a new one) is selected alone, whatever was picked before.
+    useDiagramStore.setState({ selectedEdgeId: lines[1] });
+    expect(selectedEdgeIdsOf(store())).toEqual([lines[1]]);
+  });
+
+  it("records edits of several lines under one key as one undo step", () => {
+    const before = store().past.length;
+    notePointerDown();
+    for (const offset of [10, 20, 30]) {
+      for (const id of lines) store().updateConnection(id, { endRuns: [offset, 0] }, { coalesceKey: "lines:test" });
+    }
+    notePointerUp();
+    expect(store().past.length).toBe(before + 1);
+    expect(active().edges?.map((edge) => edge.endRuns)).toEqual([[30, 0], [30, 0], [30, 0]]);
+    store().undo();
+    expect(active().edges?.every((edge) => !edge.endRuns)).toBe(true);
   });
 });

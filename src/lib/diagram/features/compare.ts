@@ -1,4 +1,4 @@
-import { componentIcon } from "./componentIcons";
+import { iconLabel } from "./customIcons";
 import type { Diagram, DiagramEdge, DiagramNode, DiagramSection } from "../types";
 
 /**
@@ -107,7 +107,7 @@ const DIRECTIONS = { forward: "One way", both: "Both ways", none: "No arrow" };
 export function compareSections(diagram: Diagram, from: DiagramSection, to: DiagramSection): SectionComparison {
   const category = (node: DiagramNode) =>
     diagram.legend.find((entry) => entry.key === node.data.colorKey)?.label ?? "";
-  const iconLabel = (node: DiagramNode) => (node.data.kind === "block" ? (componentIcon(node.data.icon)?.label ?? "") : "");
+  const iconName = (node: DiagramNode) => (node.data.kind === "block" ? iconLabel(node.data.icon, diagram.icons) : "");
   const shapeLabel = (node: DiagramNode) =>
     node.data.kind === "block" ? (SHAPE_LABELS[node.data.shape ?? "process"] ?? "") : "";
   const containerOf = (section: DiagramSection) => (node: DiagramNode) =>
@@ -135,7 +135,7 @@ export function compareSections(diagram: Diagram, from: DiagramSection, to: Diag
       const fields = fieldChanges([
         ["Category", category(before), category(after)],
         ...(type === "block" ? [["Container", fromContainer(before), toContainer(after)] as [string, string, string]] : []),
-        ...(type === "block" ? [["Icon", iconLabel(before), iconLabel(after)] as [string, string, string]] : []),
+        ...(type === "block" ? [["Icon", iconName(before), iconName(after)] as [string, string, string]] : []),
         ...(type === "block" ? [["Shape", shapeLabel(before), shapeLabel(after)] as [string, string, string]] : []),
         ["Technology", before.data.technology ?? "", after.data.technology ?? ""],
         ["Owner", before.data.owner ?? "", after.data.owner ?? ""],

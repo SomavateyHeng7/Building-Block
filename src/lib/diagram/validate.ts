@@ -1,4 +1,5 @@
 import { COMPONENT_ICON_KEYS } from "./features/componentIcons";
+import { isCustomIconKey, parseCustomIcons } from "./features/customIcons";
 import { DEFAULT_LEGEND } from "./features/defaultLegend";
 import { createBlankSection, createId } from "./factory";
 import { parentsFirst } from "./layout/layout";
@@ -160,7 +161,8 @@ function parseNode(
   const link = safeWebAddress(text(data.link));
   if (link) details.link = link;
   const colorKey = text(data.colorKey);
-  const icon = type === "block" ? oneOf(data.icon, COMPONENT_ICON_KEYS) : undefined;
+  // The diagram's own icons are checked once they're all read (`dropMissingIcons`).
+  const icon = type === "block" ? (oneOf(data.icon, COMPONENT_ICON_KEYS) ?? (isCustomIconKey(data.icon) ? data.icon : undefined)) : undefined;
   // "process" is the default, so it isn't kept.
   // Files saved before the shape names settled call a start/end shape "terminator".
   const shape = type === "block" ? oneOf(data.shape === "terminator" ? "terminal" : data.shape, BLOCK_SHAPES) : undefined;
@@ -227,6 +229,7 @@ function parseTextData(data: Record<string, unknown>, label: string): TextNodeDa
     ...(fontSize !== undefined ? { fontSize: Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(fontSize))) } : {}),
     ...(align && align !== "left" ? { align } : {}),
     ...(data.bold === true ? { bold: true } : {}),
+    ...(data.legend === "used" || data.legend === "all" ? { legend: data.legend } : {}),
   };
 }
 
@@ -266,6 +269,12 @@ function parseEdges(raw: unknown, nodes: DiagramNode[], name: string, fixes: str
     if (direction) edge.direction = direction;
     if (style) edge.style = style;
     if (shape) edge.shape = shape;
+    const color = hexColor(item.color);
+    const weight = oneOf(item.weight, ["thin", "thick", "heavy"] as const);
+    const arrowhead = oneOf(item.arrowhead, ["open"] as const);
+    if (color) edge.color = color;
+    if (weight) edge.weight = weight;
+    if (arrowhead) edge.arrowhead = arrowhead;
     const step = finite(item.step);
     if (step !== undefined && Number.isInteger(step) && step >= 1 && step <= MAX_STEP) edge.step = step;
     if (bend?.x !== undefined && bend.y !== undefined && (bend.x || bend.y)) {
@@ -593,6 +602,23 @@ function parseComments(raw: unknown, targets: Set<string>, fixes: string[]): Rev
   return comments;
 }
 
+/** Takes off components (in place) any of the diagram's own icons that aren't in `known`; returns how many. */
+function dropMissingIcons(sections: DiagramSection[], known: ReadonlySet<string>): number {
+  let dropped = 0;
+  const check = (nodes: DiagramNode[]) => {
+    for (const node of nodes) {
+      if (node.data.kind !== "block") continue;
+      if (isCustomIconKey(node.data.icon) && !known.has(node.data.icon)) {
+        delete node.data.icon;
+        dropped += 1;
+      }
+      if (node.data.detail) check(node.data.detail.nodes);
+    }
+  };
+  for (const section of sections) check(section.nodes);
+  return dropped;
+}
+
 export function parseDiagram(input: unknown): ParsedDiagram {
   if (!isObject(input)) throw new DiagramFileError("That file isn't a Building Block diagram.");
   if (typeof input.schemaVersion === "number" && input.schemaVersion > 1) {
@@ -644,6 +670,13 @@ export function parseDiagram(input: unknown): ParsedDiagram {
   if (checkpoints.length) diagram.checkpoints = checkpoints;
   const comments = parseComments(input.comments, commentTargets({ sections }), fixes);
   if (comments.length) diagram.comments = comments;
+  const icons = parseCustomIcons(input.icons);
+  if (icons.length) diagram.icons = icons;
+  if (Array.isArray(input.icons) && icons.length < input.icons.length) {
+    fixes.push(`Left out ${plural(input.icons.length - icons.length, "added icon")} that weren't valid pictures.`);
+  }
+  const missing = dropMissingIcons(diagram.sections, new Set(icons.map((icon) => icon.key)));
+  if (missing) fixes.push(`Removed ${plural(missing, "icon")} from components: the pictures weren't in the file.`);
   const branding = parseBranding(input.branding);
   if (branding) diagram.branding = branding;
   else if (input.branding !== undefined) fixes.push("Left out the export logo and colour: they weren't a valid picture and colour.");

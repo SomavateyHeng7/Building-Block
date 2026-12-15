@@ -120,7 +120,17 @@ line it will become is drawn dashed from the end that stays, solid once it has c
 dot (caught from 36 px, like drawing a line) to join that side, or on a box itself to join it on the sides that face
 each other (`suggestConnectionSides`); anywhere else the end goes back. Either way it's `reconnectConnection`, one
 undo step. React Flow's own end dragging is off (`edgesReconnectable={false}`). From the keyboard, a focused end dot's
-arrow keys move that end to that side of its component (↑ top, → right, ↓ bottom, ← left).
+arrow keys move that end to that side of its component (↑ top, → right, ↓ bottom, ← left); with Alt, to the nearest
+component that way (`nextComponent` in `edges/componentBoxes.ts`: those within 45° first, never the line's other
+end), joined on the sides that face each other.
+
+**Several lines:** Shift-, Cmd- or Ctrl-clicking a line adds it to the selected ones or takes it out
+(`toggleSelectedEdge`; the store keeps `selectedEdgeIds` beside `selectedEdgeId`, the last one picked, which the panel
+shows; read every selected line with `selectedEdgeIdsOf`, so code that sets only `selectedEdgeId` leaves one line
+selected). Dragging any of them moves the others too (`edges/groupDrag.ts`): each moves its run nearest where the
+drag started that runs the same way, by as far as the dragged run moved after snapping, or its middle when it has no
+runs. Every edit of the drag is recorded under one key, so it undoes in one step. Delete, and Delete in the menu of
+one of them, remove them all; right-clicking one keeps them selected. The panel's settings are the picked line's.
 
 - **Why our own handles, not React Flow's:** its grab spots only answer a mouse (not touch), shrink with zoom, and
   sit where the line would end before lines side by side are spread apart. Its drop on empty canvas also ran the
@@ -139,12 +149,15 @@ the route (*Right angles*, *Curved*, *Straight*), *Reverse direction*, *Reset li
 End move, Esc closes and gives focus back to the line. It closes on a press elsewhere, scrolling or zooming. Not in
 View mode.
 
-**Line hops (Visio's line jumps):** where a sideways run of a right-angled line crosses an upright run of another, the
-sideways one hops over it in a half circle 5 px across each way (`layout/hops.ts`, tested). Each right-angled line
-shares its corners (`edges/drawnLines.ts`) and works out its own hops from the others, so it only redraws when its own
-hops change: changes are gathered and shared once per moment (a microtask), and upright runs are indexed by x once per
-change, so a moved component's lines don't each make every line work its hops out again. Hops keep clear of corners and of where a line ends, and two too close together become one. Curves
-and straight lines neither hop nor are hopped over. Hops are drawn in exports, as on screen; `samplePath` reads them
+**Line hops (Visio's line jumps):** where two lines cross, one hops over the other in a half circle 5 px across each
+way (`layout/hops.ts`, tested). Of the two crossing pieces the more sideways one hops (so a right-angled line's
+sideways run hops over an upright run, and a slanted straight line over a steeper one), the line with the lower id
+when they slope the same. Curves are hopped over but never hop: a half circle on a curve looks like a kink, so a line
+crossing a curve hops whichever way it runs (an upright one bulges to the left). Each line shares how it's drawn
+(`edges/drawnLines.ts`: corners, or for a curve points along it) and works out its own hops from the others, so it
+only redraws when its own hops change: changes are gathered and shared once per moment (a microtask), and every
+line's pieces are indexed in a 200 px grid once per change, so a moved component's lines don't each make every line
+work its hops out again. Hops keep clear of corners and of where a line ends, and two too close together become one. Hops are drawn in exports, as on screen; `samplePath` reads them
 as straight, so a hopped line is still found under a dropped component.
 
 **Grab strips and boxes:** a line's grab strips have a hole wherever a component is, so a line passing over a box

@@ -76,6 +76,10 @@ function readExportPrefs(): ExportPrefs {
       bundle: saved.bundle === "separate" ? "separate" : "one",
       theme: (saved.theme ?? oldTheme) === "dark" ? "dark" : "light",
       legend: saved.legend !== false,
+      pdfPage: {
+        paper: ["a4", "a3", "letter", "legal"].includes(saved.pdfPage?.paper) ? saved.pdfPage.paper : "fit",
+        orientation: ["landscape", "portrait"].includes(saved.pdfPage?.orientation) ? saved.pdfPage.orientation : "auto",
+      },
     };
   } catch {
     return fallback;
@@ -258,7 +262,16 @@ function SaveStatus() {
   return null;
 }
 
-export default function Toolbar({ onShowShortcuts, onSearch }: { onShowShortcuts: () => void; onSearch: () => void }) {
+export default function Toolbar({
+  onShowShortcuts,
+  onSearch,
+  onPresent,
+}: {
+  onShowShortcuts: () => void;
+  onSearch: () => void;
+  /** Starts presentation mode (F5). */
+  onPresent: () => void;
+}) {
   const router = useRouter();
   const { getNodes, getNodesBounds } = useReactFlow();
   const { theme, resolvedTheme, setTheme } = useTheme();
@@ -356,7 +369,7 @@ export default function Toolbar({ onShowShortcuts, onSearch }: { onShowShortcuts
    */
   async function runExport(choice: ExportChoice) {
     setExportOpen(false);
-    saveExportPrefs({ formats: choice.formats, bundle: choice.bundle, theme: choice.theme, legend: choice.legend });
+    saveExportPrefs({ formats: choice.formats, bundle: choice.bundle, theme: choice.theme, legend: choice.legend, pdfPage: choice.pdfPage });
     const plan = planExport(diagram, choice);
     if (!plan.files.length) return;
 
@@ -434,7 +447,7 @@ export default function Toolbar({ onShowShortcuts, onSearch }: { onShowShortcuts
           case "png":
             return canvasToPng(pages.get(file.views[0].id)!.canvas);
           case "pdf":
-            return pdfFromPages(file.views.map((view) => pages.get(view.id)!));
+            return pdfFromPages(file.views.map((view) => pages.get(view.id)!), choice.pdfPage);
           case "svg":
             return svgs.get(file.views[0].id)!;
           case "html":
@@ -556,6 +569,9 @@ export default function Toolbar({ onShowShortcuts, onSearch }: { onShowShortcuts
         )}
         <button type="button" title="Find in diagram (Ctrl/⌘+F)" aria-label="Find in diagram" onClick={onSearch} className={ICON_BUTTON}>
           <Icon name="search" />
+        </button>
+        <button type="button" title="Present: full screen, a tab at a time (F5)" aria-label="Present" onClick={onPresent} className={ICON_BUTTON}>
+          <Icon name="play" />
         </button>
         <span className="hidden pointer-fine:contents">
           <button type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onClick={onShowShortcuts} className={ICON_BUTTON}>

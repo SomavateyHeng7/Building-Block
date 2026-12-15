@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Background,
-  Controls,
   MiniMap,
   ConnectionMode,
   ReactFlow,
@@ -26,7 +25,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useTheme } from "next-themes";
 import { useMounted } from "@/components/app/theme-toggle";
-import { getActiveSection, useDiagramStore, type NodesChangeOptions } from "@/lib/diagram/store";
+import { getActiveSection, selectedEdgeIdsOf, useDiagramStore, type NodesChangeOptions } from "@/lib/diagram/store";
 import { fromFlowNodes, historyKey, toFlowEdges, toFlowNodes, type FlowNode } from "@/lib/diagram/layout/flowAdapter";
 import {
   MIN_NODE_SIZE,
@@ -50,7 +49,9 @@ import ConnectionPreview from "./edges/ConnectionPreview";
 import { connectionThrough, setSpliceDrag, useSplice } from "./edges/splice";
 import { addL1ContextAndShow, useCanvasFocus } from "./canvasFocus";
 import { startEditingEdge } from "./edges/edgeEditing";
-import EdgeMenu, { openEdgeMenu } from "./edges/EdgeMenu";
+import EdgeMenu, { closeEdgeMenu, openEdgeMenu } from "./edges/EdgeMenu";
+import CanvasMenu, { closeCanvasMenu, openCanvasMenu } from "./CanvasMenu";
+import { MAX_ZOOM, MIN_ZOOM, ZoomBar, ZoomKeys } from "./ZoomControls";
 import GrabHoles from "./edges/GrabHoles";
 import { l1Neighbours } from "@/lib/diagram/features/levelTools";
 import { requestDelete } from "../shared/deletePrompt";
@@ -59,6 +60,7 @@ import { useRenderEverything } from "../shared/exportRendering";
 import { Icon } from "../shared/Icon";
 import { PALETTE_DATA_FORMAT, type PaletteDragPayload } from "../Sidebar";
 import { useReadOnly } from "../shared/viewMode";
+import { usePresentation } from "../shared/presentation";
 import type { BlockColorKey, ConnectionSide, ContainerNodeData, DiagramNode } from "@/lib/diagram/types";
 
 function subscribeWide(callback: () => void) {
@@ -248,31 +250,37 @@ function InitialView() {
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
   const { getNodes, setViewport } = useReactFlow();
+  const presenting = usePresentation((state) => state.presenting);
   const done = useRef(false);
   useEffect(() => {
-    if (done.current || !initialized || !width || !height) return;
+    if (!initialized || !width || !height) return;
+    // Presenting, the whole tab is always shown, and again whenever the screen changes size (going full screen).
+    if (done.current && !presenting) return;
     const nodes = getNodes();
     if (!nodes.length) return;
     done.current = true;
     const bounds = getNodesBounds(nodes);
-    const fit = getViewportForBounds(bounds, width, height, 0.2, 1.25, 0.1);
-    if (fit.zoom >= READABLE_ZOOM) {
+    const fit = getViewportForBounds(bounds, width, height, 0.2, presenting ? 2 : 1.25, presenting ? 0.06 : 0.1);
+    if (fit.zoom >= READABLE_ZOOM || presenting) {
       void setViewport(fit);
       return;
     }
     const margin = 40;
     void setViewport({ x: margin - bounds.x * READABLE_ZOOM, y: margin - bounds.y * READABLE_ZOOM, zoom: READABLE_ZOOM });
-  }, [initialized, width, height, getNodes, setViewport]);
+  }, [initialized, width, height, getNodes, setViewport, presenting]);
   return null;
 }
 
 export default function Canvas() {
   const diagram = useDiagramStore((state) => state.diagram);
+  const presenting = usePresentation((state) => state.presenting);
   const selectedNodeIds = useDiagramStore((state) => state.selectedNodeIds);
   const setActiveSectionNodes = useDiagramStore((state) => state.setActiveSectionNodes);
   const openDetail = useDiagramStore((state) => state.openDetail);
   const setSelection = useDiagramStore((state) => state.setSelection);
-  const selectedEdgeId = useDiagramStore((state) => state.selectedEdgeId);
+  // Every selected connection, as a string so the list only changes when the selection does.
+  const selectedEdgeKey = useDiagramStore((state) => selectedEdgeIdsOf(state).join(" "));
+  const toggleSelectedEdge = useDiagramStore((state) => state.toggleSelectedEdge);
   const setSelectedEdge = useDiagramStore((state) => state.setSelectedEdge);
   const addConnection = useDiagramStore((state) => state.addConnection);
   const addConnectedBlock = useDiagramStore((state) => state.addConnectedBlock);
@@ -352,13 +360,13 @@ export default function Canvas() {
     () =>
       toFlowEdges(
         section.edges ?? [],
-        selectedEdgeId,
+        new Set(selectedEdgeKey ? selectedEdgeKey.split(" ") : []),
         colorMode === "dark",
         marks,
         diagram.numberConnections === true,
         new Map(section.nodes.map((node) => [node.id, node.data.label])),
       ),
-    [section.edges, section.nodes, selectedEdgeId, colorMode, marks, diagram.numberConnections],
+    [section.edges, section.nodes, selectedEdgeKey, colorMode, marks, diagram.numberConnections],
   );
 
   // Zoom to something found by search or picked in Compare. Going to another view remounts the canvas, so
@@ -423,11 +431,23 @@ export default function Canvas() {
     [addConnection, addConnectedBlock, getNode, screenToFlowPosition],
   );
 
+  // Whether the click being handled was with Shift, Cmd or Ctrl: such a click adds a line to the selected ones, or
+  // takes it out (`onEdgeClick`), rather than selecting just it. Noted before React Flow handles the click.
+  const addingToSelection = useRef(false);
+  useEffect(() => {
+    const note = (event: MouseEvent) => {
+      addingToSelection.current = event.shiftKey || event.metaKey || event.ctrlKey;
+    };
+    window.addEventListener("click", note, true);
+    return () => window.removeEventListener("click", note, true);
+  }, []);
+
   // Connections live in the store; React Flow reports clicks and the Delete key here.
   const handleEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
       const removed = changes.flatMap((change) => (change.type === "remove" ? [change.id] : []));
       if (removed.length) deleteConnections(removed);
+      if (addingToSelection.current) return;
       const picked = changes.find((change) => change.type === "select" && change.selected);
       if (picked && picked.type === "select") setSelectedEdge(picked.id);
     },
@@ -592,7 +612,9 @@ export default function Canvas() {
             ? shapeInfo(payload.shape).size
             : payload.kind === "text"
               ? { width: 160, height: 32 }
-              : { width: 140, height: 56 };
+              : payload.kind === "legend"
+                ? { width: 200, height: 60 }
+                : { width: 140, height: 56 };
 
       const target = containerAt(section.nodes, point);
       const insets = target ? containerInsets(target.node.data as ContainerNodeData) : null;
@@ -606,6 +628,10 @@ export default function Canvas() {
 
       if (payload.kind === "container") {
         addContainer(position, target?.node.id ?? null);
+        return;
+      }
+      if (payload.kind === "legend") {
+        useDiagramStore.getState().addLegendBox(position, target?.node.id ?? null);
         return;
       }
       if (payload.kind === "text") addText(position, undefined, target?.node.id ?? null);
@@ -666,10 +692,42 @@ export default function Canvas() {
       onNodeMouseEnter={(_event, node) => hoverNode(node.id)}
       onNodeMouseLeave={() => hoverNode(null)}
       // Right-click (or the context-menu key on a focused line) opens the line's menu, as in Visio.
+      onEdgeClick={(event, edge) => {
+        if (event.shiftKey || event.metaKey || event.ctrlKey) toggleSelectedEdge(edge.id);
+      }}
+      // Right-click a box (or several selected), or the empty canvas, for their menu, as in Visio.
+      onNodeContextMenu={(event, node) => {
+        if (readOnly) return;
+        event.preventDefault();
+        closeEdgeMenu();
+        // On a box that's already selected the selection stays (the menu acts on all of it); otherwise it's selected.
+        if (!useDiagramStore.getState().selectedNodeIds.includes(node.id)) setSelection([node.id]);
+        // From the keyboard (the context-menu key, Shift+F10) there's no pointer: the menu opens by the box instead.
+        const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+        const box = (event.currentTarget as Element).getBoundingClientRect();
+        const point = fromKeyboard ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: event.clientX, y: event.clientY };
+        openCanvasMenu("node", point.x, point.y, screenToFlowPosition(point), section.id);
+      }}
+      onSelectionContextMenu={(event) => {
+        if (readOnly) return;
+        event.preventDefault();
+        closeEdgeMenu();
+        openCanvasMenu("node", event.clientX, event.clientY, screenToFlowPosition({ x: event.clientX, y: event.clientY }), section.id);
+      }}
+      onPaneContextMenu={(event) => {
+        if (readOnly) return;
+        event.preventDefault();
+        closeEdgeMenu();
+        openCanvasMenu("pane", event.clientX, event.clientY, screenToFlowPosition({ x: event.clientX, y: event.clientY }), section.id);
+      }}
       onEdgeContextMenu={(event, edge) => {
         if (readOnly) return;
         event.preventDefault();
-        setSelectedEdge(edge.id);
+        closeCanvasMenu();
+        // On one of several selected lines, they stay selected (its Delete removes them all).
+        const store = useDiagramStore.getState();
+        if (selectedEdgeIdsOf(store).includes(edge.id)) useDiagramStore.setState({ selectedEdgeId: edge.id });
+        else setSelectedEdge(edge.id);
         // From the keyboard there's no pointer: the menu opens by the line instead.
         const fromKeyboard = event.clientX === 0 && event.clientY === 0;
         const box = (event.currentTarget as Element).getBoundingClientRect();
@@ -700,15 +758,19 @@ export default function Canvas() {
       selectionMode={SelectionMode.Partial}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
-      minZoom={0.2}
-      maxZoom={2}
+      minZoom={MIN_ZOOM}
+      maxZoom={MAX_ZOOM}
+      // Boxes keep their place in front or behind when selected, as in Visio, so Bring to front and Send to back
+      // show at once instead of after the selection is cleared.
+      elevateNodesOnSelect={false}
       onlyRenderVisibleElements={!renderEverything}
     >
       <InitialView />
       <Background gap={16} />
       <PixelGuides />
-      <Controls />
-      {wide && <MiniMap pannable zoomable />}
+      <ZoomBar />
+      <ZoomKeys />
+      {wide && !presenting && <MiniMap pannable zoomable />}
       {section.nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
           <div className="pointer-events-auto flex max-w-sm flex-col items-center gap-3 rounded-xl border border-zinc-200 bg-white/90 p-6 text-center text-sm text-zinc-600 shadow-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/90 dark:text-zinc-400">
@@ -778,6 +840,7 @@ export default function Canvas() {
         </div>
       )}
       <EdgeMenu />
+      <CanvasMenu view={section.id} />
       <GrabHoles />
     </ReactFlow>
   );

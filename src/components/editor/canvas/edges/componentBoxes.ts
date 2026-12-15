@@ -1,4 +1,5 @@
 import type { Rect } from "@/lib/diagram/layout/avoid";
+import type { ConnectionSide } from "@/lib/diagram/types";
 import type { FlowNode } from "@/lib/diagram/layout/flowAdapter";
 
 /**
@@ -111,4 +112,28 @@ export function holesPath(nodes: FlowNode[]): string {
   let d = "M -1e7,-1e7 H 1e7 V 1e7 H -1e7 Z";
   for (const box of componentBoxes(nodes).values()) d += ` M ${box.x},${box.y} h ${box.width} v ${box.height} h ${-box.width} Z`;
   return d;
+}
+
+/**
+ * The component nearest `from`'s box in direction `side` (for moving a line's end there from the keyboard): first
+ * among those within 45° of that way, else any on that side; never `fixed` (the line's other end).
+ */
+export function nextComponent(boxes: ReadonlyMap<string, Rect>, from: string, fixed: string, side: ConnectionSide): string | null {
+  const start = boxes.get(from);
+  if (!start) return null;
+  const centre = (box: Rect) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  const origin = centre(start);
+  const way = { top: { x: 0, y: -1 }, right: { x: 1, y: 0 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 } }[side];
+  let best: { id: string; score: number; inCone: boolean } | null = null;
+  for (const [id, box] of boxes) {
+    if (id === from || id === fixed) continue;
+    const at = centre(box);
+    const ahead = (at.x - origin.x) * way.x + (at.y - origin.y) * way.y;
+    const aside = Math.abs((at.x - origin.x) * way.y - (at.y - origin.y) * way.x);
+    if (ahead <= 0) continue;
+    const inCone = aside <= ahead;
+    const score = ahead + 2 * aside;
+    if (!best || (inCone && !best.inCone) || (inCone === best.inCone && score < best.score)) best = { id, score, inCone };
+  }
+  return best?.id ?? null;
 }

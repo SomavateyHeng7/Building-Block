@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FlowNode } from "@/lib/diagram/layout/flowAdapter";
-import { boxesNear, componentBoxes, holesPath, readBoxes } from "@/components/editor/canvas/edges/componentBoxes";
+import { boxesNear, componentBoxes, holesPath, nextComponent, readBoxes } from "@/components/editor/canvas/edges/componentBoxes";
+import { distanceToPiece } from "@/components/editor/canvas/edges/groupDrag";
 import { hoppedLine, setDrawnLine, useDrawnLines } from "@/components/editor/canvas/edges/drawnLines";
 import { clearOfCaption } from "@/components/editor/canvas/edges/handlePlacement";
 
@@ -43,14 +44,20 @@ describe("component boxes", () => {
 });
 
 describe("lines shared for hops", () => {
-  const across = [
-    { x: 0, y: 50 },
-    { x: 200, y: 50 },
-  ];
-  const down = [
-    { x: 80, y: 0 },
-    { x: 80, y: 100 },
-  ];
+  const across = {
+    points: [
+      { x: 0, y: 50 },
+      { x: 200, y: 50 },
+    ],
+    hops: true,
+  };
+  const down = {
+    points: [
+      { x: 80, y: 0 },
+      { x: 80, y: 100 },
+    ],
+    hops: true,
+  };
 
   it("gathers lines that change together into one update", async () => {
     useDrawnLines.setState({ lines: {} });
@@ -82,6 +89,17 @@ describe("lines shared for hops", () => {
     await Promise.resolve();
     expect(hoppedLine(useDrawnLines.getState().lines, "h", 5)).toBe("");
   });
+
+  it("hops over a curve, but never draws hops on one", async () => {
+    useDrawnLines.setState({ lines: {} });
+    const curve = { points: [{ x: 60, y: 0 }, { x: 80, y: 40 }, { x: 100, y: 100 }], hops: false };
+    setDrawnLine("h", across);
+    setDrawnLine("c", curve);
+    await Promise.resolve();
+    const { lines } = useDrawnLines.getState();
+    expect(hoppedLine(lines, "h", 5)).toContain(" A 5,5 0 0 1 ");
+    expect(hoppedLine(lines, "c", 5)).toBe("");
+  });
 });
 
 describe("where a run's handle goes", () => {
@@ -99,5 +117,45 @@ describe("where a run's handle goes", () => {
   it("falls back to a quarter of the way along when the caption is longer than the run", () => {
     const short = { from: { x: 0, y: 0 }, to: { x: 40, y: 0 } };
     expect(clearOfCaption(short.from, short.to, { x: 20, y: 0, halfWidth: 60, halfHeight: 22 })).toEqual({ x: 10, y: 0 });
+  });
+});
+
+describe("moving a line's end to the next component from the keyboard", () => {
+  const box = (x: number, y: number) => ({ x, y, width: 100, height: 50 });
+  const boxes = new Map([
+    ["here", box(0, 0)],
+    ["right", box(300, 20)],
+    ["farRight", box(600, 0)],
+    ["below", box(0, 200)],
+    ["belowRight", box(150, 400)],
+    ["other", box(-300, 0)],
+  ]);
+
+  it("goes to the nearest component that way", () => {
+    expect(nextComponent(boxes, "here", "other", "right")).toBe("right");
+    expect(nextComponent(boxes, "here", "other", "bottom")).toBe("below");
+    expect(nextComponent(boxes, "here", "nothing", "left")).toBe("other");
+  });
+
+  it("never to the line's other end, and nowhere when nothing is that way", () => {
+    expect(nextComponent(boxes, "here", "right", "right")).toBe("farRight");
+    expect(nextComponent(boxes, "here", "other", "left")).toBeNull();
+    expect(nextComponent(boxes, "here", "other", "top")).toBeNull();
+  });
+
+  it("prefers one roughly that way over a nearer one off to the side", () => {
+    const tilted = new Map([
+      ["here", box(0, 0)],
+      ["aside", box(120, 150)],
+      ["ahead", box(400, 0)],
+    ]);
+    expect(nextComponent(tilted, "here", "x", "right")).toBe("ahead");
+  });
+});
+
+describe("which run follows a group drag", () => {
+  it("measures how far a point is from a piece of line", () => {
+    expect(distanceToPiece({ x: 50, y: 10 }, { x: 0, y: 0 }, { x: 100, y: 0 })).toBe(10);
+    expect(distanceToPiece({ x: 130, y: 40 }, { x: 0, y: 0 }, { x: 100, y: 0 })).toBe(50);
   });
 });

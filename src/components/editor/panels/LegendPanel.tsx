@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { everyNode, useDiagramStore } from "@/lib/diagram/store";
+import { everyNode, getActiveSection, useDiagramStore } from "@/lib/diagram/store";
+import { isSequenceSection } from "@/lib/diagram/factory";
+import { useReadOnly } from "../shared/viewMode";
+import { focusNodes } from "../canvas/canvasFocus";
 import { Icon } from "../shared/Icon";
 import ColorPicker from "./ColorPicker";
 import { LEGEND_PRESETS } from "@/lib/diagram/features/defaultLegend";
@@ -13,6 +16,9 @@ import { DiagramFileError } from "@/lib/diagram/validate";
 export default function LegendPanel() {
   const legend = useDiagramStore((state) => state.diagram.legend);
   const diagram = useDiagramStore((state) => state.diagram);
+  const readOnly = useReadOnly();
+  // A legend box goes on an architecture canvas you can edit.
+  const canPlace = !readOnly && !isSequenceSection(getActiveSection(diagram));
   const updateLegendEntry = useDiagramStore((state) => state.updateLegendEntry);
   const addLegendEntry = useDiagramStore((state) => state.addLegendEntry);
   const removeLegendEntry = useDiagramStore((state) => state.removeLegendEntry);
@@ -140,6 +146,16 @@ export default function LegendPanel() {
     }).length;
   }
 
+  /** Puts a legend box to the right of what's on the canvas, at its top, and shows it. */
+  function placeOnCanvas() {
+    const store = useDiagramStore.getState();
+    const nodes = getActiveSection(store.diagram).nodes.filter((node) => !node.parentId);
+    const right = nodes.length ? Math.max(...nodes.map((node) => node.position.x + node.size.width)) : 0;
+    const top = nodes.length ? Math.min(...nodes.map((node) => node.position.y)) : 0;
+    store.addLegendBox({ x: Math.round(right + 40), y: Math.round(top) });
+    focusNodes(useDiagramStore.getState().selectedNodeIds);
+  }
+
   /** Moves an entry and keeps keyboard focus on its handle (moving the row in the page can drop it). */
   function move(key: string, index: number) {
     moveLegendEntry(key, index);
@@ -152,7 +168,17 @@ export default function LegendPanel() {
     <div className="flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Legend</h2>
-        <div className="relative ml-auto mr-1">
+        {canPlace && (
+          <button
+            type="button"
+            title="Put a box on the canvas listing the categories used there, with their colours"
+            className="ml-auto inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            onClick={placeOnCanvas}
+          >
+            Show on canvas
+          </button>
+        )}
+        <div className={`relative mr-1 ${canPlace ? "" : "ml-auto"}`}>
           <button
             ref={menuButton}
             type="button"

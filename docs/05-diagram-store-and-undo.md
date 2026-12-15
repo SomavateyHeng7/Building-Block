@@ -6,7 +6,8 @@
 | --- | --- |
 | `diagram` | The open diagram. **Immutable:** every change creates a new object. |
 | `selectedNodeIds` | Selected containers/components in the view on screen. |
-| `selectedEdgeId` | A selected connection. Never set together with selected nodes. |
+| `selectedEdgeId` | The selected connection (the last one picked, shown in the panel). Never set together with selected nodes. |
+| `selectedEdgeIds` | Connections picked with Shift, Cmd or Ctrl as well; only counts while it holds `selectedEdgeId`. Read every selected connection with `selectedEdgeIdsOf`. |
 | `past`, `future` | Undo and redo stacks of whole earlier diagrams. |
 
 …and every action that changes them. Components read with selectors
@@ -121,7 +122,8 @@ returns to that tab, because the restored diagram carries its own `activeSection
 | `setSelection(ids)` | Selects nodes; clears the edge selection when ids are given. | No |
 | `setSelectedEdge(id)` | Selects a connection; clears node selection. | No |
 | `addConnection({source, target, sides})` | Joins two **different components** in the view. Refuses text boxes, self-links and exact duplicates (same ends and sides). Returns the new id, or `null`. Selects it. | Yes |
-| `updateConnection(id, patch)` | Edits fields; blank text becomes `undefined`. | Coalesced per field |
+| `updateConnection(id, patch, options?)` | Edits fields; blank text becomes `undefined`. `ownStep` makes it its own step; `coalesceKey` records it under that key instead (several lines dragged together share one). | Coalesced per field |
+| `toggleSelectedEdge(id)` | Adds a connection to the selected ones, or takes it out. | Not recorded |
 | `reverseConnection(id)` | Swaps source/target and their sides. | Yes |
 | `deleteConnections(ids)` | Removes connections. No-op (and no step) if none exist. | Yes |
 | `selectAll()` | Selects every node in the view. | No |

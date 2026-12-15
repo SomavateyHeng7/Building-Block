@@ -21,6 +21,7 @@ const GRIP = "h-4 w-4 shrink-0 text-zinc-300 opacity-0 transition-opacity group-
 export type PaletteDragPayload =
   | { kind: "container" }
   | { kind: "text" }
+  | { kind: "legend" }
   | { kind: "block"; colorKey: string }
   | { kind: "shape"; shape: BlockShape };
 
@@ -71,6 +72,13 @@ export default function Sidebar({ className = "", onAdded, onCollapse }: Sidebar
       const center = canvasCenter();
       addText({ x: Math.round(center.x - 80), y: Math.round(center.y - 16) });
     }
+    onAdded?.();
+  }
+
+  /** A legend box, at the middle of the screen (it describes the canvas, so it isn't put in a container). */
+  function tapAddLegend() {
+    const center = canvasCenter();
+    useDiagramStore.getState().addLegendBox({ x: Math.round(center.x - 100), y: Math.round(center.y - 30) });
     onAdded?.();
   }
 
@@ -138,6 +146,14 @@ export default function Sidebar({ className = "", onAdded, onCollapse }: Sidebar
             T
           </span>
           <span className="flex-1 truncate">Text box</span>
+          <Icon name="grip" className={GRIP} />
+        </div>
+        <div {...itemProps(tapAddLegend, { kind: "legend" })} className={ITEM} title="A box listing the categories used on this canvas, with their colours">
+          <span aria-hidden className="flex h-5 w-7 shrink-0 flex-col justify-center gap-0.5 rounded border border-dashed border-zinc-300 px-1 dark:border-zinc-600">
+            <span className="h-1 w-full rounded-sm bg-emerald-400" />
+            <span className="h-1 w-full rounded-sm bg-amber-400" />
+          </span>
+          <span className="flex-1 truncate">Legend box</span>
           <Icon name="grip" className={GRIP} />
         </div>
       </section>

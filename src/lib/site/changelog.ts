@@ -11,6 +11,29 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-15",
+    title: "Styled lines, your own icons, legend boxes and presenting",
+    changes: [
+      "Give a connection a colour, a thickness from thin to heavy, and open or filled arrowheads, to tell flows apart. Select several lines and set them all at once. Colours and thicknesses come in from draw.io too.",
+      "Select several components to set their technology, owner, shape or icon together.",
+      "Add your own icons, such as your cloud provider's, from PNG, JPEG, WebP or SVG files. They're kept small inside the diagram file, so they travel with it.",
+      "Put a legend box on the canvas from the palette, a right-click, or Show on canvas in the Legend panel. It lists the categories used there and keeps up as you change them.",
+      "Press F5, or the play button, to present: full screen, a tab at a time, with the arrow keys or Space to move on.",
+      "Print PDFs on A4, A3, Letter or Legal paper, landscape or portrait. The diagram is scaled to fit the page.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Right-click menus, front and back, and a zoom bar",
+    changes: [
+      "Right-click a component, container or text box for what you do most: rename, cut, copy, paste, duplicate, group, open its internal design or delete. Each item shows its shortcut, so you can learn them as you go.",
+      "Right-click empty canvas to paste, or to add a component, container or text box right where you clicked.",
+      "Bring to front and Send to back, from the menu or with Ctrl/⌘+Shift+] and [, put overlapping boxes in the order you want. A selected box now stays where it is in the order, as in Visio.",
+      "A zoom bar at the bottom left shows how far you're zoomed in. Click the percentage for 50% to 200%, Fit everything or Fit selection. Ctrl/⌘ plus and minus zoom the canvas instead of the page, Ctrl/⌘ 0 goes to 100%, and Shift+1 and Shift+2 fit everything or the selection.",
+      "F2 renames the selected box or edits a text box, as in Visio.",
+    ],
+  },
+  {
     date: "2026-12-14",
     title: "Lines that move like Visio's",
     changes: [
@@ -18,7 +41,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       "The parts of a line that leave and enter a component move too, so an L-shaped line can be pulled into a Z. A dragged part snaps into line with the line's ends and nearby components; hold Alt to place it freely.",
       "A selected connection shows a dot at each end: drag one, with a mouse or a finger, onto another component or one of its dots to move that end. Handles stay the same size at any zoom, and also move with the arrow keys.",
       "Drag a connection's caption to wherever it reads best, and right-click a connection for its caption, route, direction, reset and delete.",
-      "Where two right-angled lines cross, one hops over the other, so a crossing doesn't look like a junction.",
+      "Where two lines cross, one hops over the other, so a crossing doesn't look like a junction: right-angled and straight lines hop, and curves are hopped over.",
+      "Shift-click lines to select several: drag one and the others move with it, or delete them together.",
+      "From the keyboard, Alt and the arrow keys move a selected line's end to the next component that way.",
       "Connections now go round components in their way, and a component dropped on a line goes in the middle of it.",
       "New connections are drawn with right angles, so every part can be moved; Curved is still one click away under Route.",
       "Undo takes back a whole drag in one step, however long you paused in the middle of it.",

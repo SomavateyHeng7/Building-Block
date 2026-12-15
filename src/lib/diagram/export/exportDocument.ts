@@ -1,4 +1,4 @@
-import { componentIcon } from "../features/componentIcons";
+import { iconLabel } from "../features/customIcons";
 import { exportViews } from "./exportPlan";
 import { safeWebAddress } from "../features/webAddress";
 import { toMermaidSequence } from "./exportMermaid";
@@ -57,7 +57,7 @@ function componentTable(diagram: Diagram, allNodes: DiagramNode[]): string[] {
       ["Name", "Type", "In", "Category", "Technology", "Owner", "Description", "Link"],
       nodes.map((node) => [
         cell(node.data.label),
-        node.type === "container" ? "Container" : cell(node.data.kind === "block" ? (componentIcon(node.data.icon)?.label ?? "Component") : "Component"),
+        node.type === "container" ? "Container" : cell(node.data.kind === "block" ? (iconLabel(node.data.icon, diagram.icons) || "Component") : "Component"),
         cell(name(node.parentId)),
         cell(node.data.colorKey ? categories.get(node.data.colorKey) : ""),
         cell(node.data.technology),

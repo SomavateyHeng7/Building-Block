@@ -1,48 +1,48 @@
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { create } from "zustand";
 import type { Position } from "@/lib/diagram/types";
-import { hoppedPath, hopsAgainst, indexUprights, type UprightIndex } from "@/lib/diagram/layout/hops";
+import { hoppedPath, hopsAgainst, indexLines, type DrawnLine, type LineIndex } from "@/lib/diagram/layout/hops";
 
 /**
- * The corners of every right-angled line on the canvas as drawn, by connection id, so each line can hop over the
- * others where they cross (`layout/hops.ts`). Kept outside the diagram: it's what's on screen, not part of the file.
+ * Every line on the canvas as drawn, by connection id (corners, or points along a curve), so each line can hop over
+ * the others where they cross (`layout/hops.ts`). Kept outside the diagram: it's what's on screen, not part of the file.
  */
-export const useDrawnLines = create<{ lines: Record<string, readonly Position[]> }>()(() => ({ lines: {} }));
+export const useDrawnLines = create<{ lines: Record<string, DrawnLine> }>()(() => ({ lines: {} }));
 
 // Lines change together (a moved component moves all its lines): their changes are gathered and shared in one go,
 // so the other lines work out their hops once, not once for each line that moved.
-let pending: Record<string, readonly Position[] | null> | null = null;
+let pending: Record<string, DrawnLine | null> | null = null;
 
 function flush() {
   const changes = pending;
   pending = null;
   if (!changes) return;
   const next = { ...useDrawnLines.getState().lines };
-  for (const [id, points] of Object.entries(changes)) {
-    if (points) next[id] = points;
+  for (const [id, line] of Object.entries(changes)) {
+    if (line) next[id] = line;
     else delete next[id];
   }
   useDrawnLines.setState({ lines: next });
 }
 
-/** Records a line's corners, or forgets the line (`null`: unmounted, or not drawn in right angles). */
-export function setDrawnLine(id: string, points: readonly Position[] | null) {
+/** Records a line as drawn, or forgets it (`null`: unmounted). */
+export function setDrawnLine(id: string, line: DrawnLine | null) {
   const current = pending && id in pending ? pending[id] : (useDrawnLines.getState().lines[id] ?? null);
-  if (current === points) return;
+  if (current === line) return;
   if (!pending) {
     pending = {};
     queueMicrotask(flush);
   }
-  pending[id] = points;
+  pending[id] = line;
 }
 
-// The upright runs of every line, indexed once per change and searched by each line.
-const indexCache = new WeakMap<object, UprightIndex>();
+// Every line's pieces, indexed once per change and searched by each line.
+const indexCache = new WeakMap<object, LineIndex>();
 
-function uprightsOf(lines: Record<string, readonly Position[]>): UprightIndex {
+function indexOf(lines: Record<string, DrawnLine>): LineIndex {
   let index = indexCache.get(lines);
   if (!index) {
-    index = indexUprights(lines);
+    index = indexLines(lines);
     indexCache.set(lines, index);
   }
   return index;
@@ -53,22 +53,22 @@ function uprightsOf(lines: Record<string, readonly Position[]>): UprightIndex {
  * drawn as usual). A string, so a line redraws only when its own path changes, not whenever any line moves.
  * `corner` is the rounding of its corners.
  */
-export function hoppedLine(lines: Record<string, readonly Position[]>, id: string, corner: number): string {
+export function hoppedLine(lines: Record<string, DrawnLine>, id: string, corner: number): string {
   const own = lines[id];
-  if (!own) return "";
-  const hops = hopsAgainst(own, uprightsOf(lines), id, corner);
-  return hops.size ? hoppedPath(own, corner, hops) : "";
+  if (!own?.hops) return "";
+  const hops = hopsAgainst(own.points, indexOf(lines), id, corner);
+  return hops.size ? hoppedPath(own.points, corner, hops) : "";
 }
 
 /**
- * A right-angled line's path with its hops: shares the line's corners (before paint, so a moved line and its hops are
- * drawn together) and returns its hopped path, or "" when it crosses nothing or isn't right-angled.
- * `corners` is the line's corners as JSON ("" for a line that isn't right-angled): a string, so the line's own
- * geometry is never handed out to be changed, and an unchanged line doesn't count as a change.
+ * A line's path with its hops: shares the line as drawn (before paint, so a moved line and its hops are drawn
+ * together) and returns its hopped path, or "" when it crosses nothing or is a curve (`hops` false: it's only hopped
+ * over). `corners` is the line's corners, or points along a curve, as JSON: a string, so the line's own geometry is
+ * never handed out to be changed, and an unchanged line doesn't count as a change.
  */
-export function useHoppedPath(id: string, corners: string, corner: number): string {
-  const points = useMemo(() => (corners ? (JSON.parse(corners) as Position[]) : null), [corners]);
-  useLayoutEffect(() => setDrawnLine(id, points), [id, points]);
+export function useHoppedPath(id: string, corners: string, corner: number, hops: boolean): string {
+  const line = useMemo(() => (corners ? { points: JSON.parse(corners) as Position[], hops } : null), [corners, hops]);
+  useLayoutEffect(() => setDrawnLine(id, line), [id, line]);
   useEffect(() => () => setDrawnLine(id, null), [id]);
   const hopped = useDrawnLines((state) => hoppedLine(state.lines, id, corner));
   return hopped;

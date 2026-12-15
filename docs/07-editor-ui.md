@@ -57,6 +57,11 @@ Responsibilities, top to bottom:
 | Ctrl/⌘+G | Group the selected components in a new container (`groupNodes`) | EditorApp |
 | Ctrl/⌘+Shift+G | Ungroup: remove the selected containers, or the ones holding selected components, keeping the components (`ungroup` in `deletePrompt.ts`, which says when connections to a container went with it) | EditorApp |
 | Ctrl/⌘+Z, Ctrl/⌘+Shift+Z or Ctrl/⌘+Y | Undo, redo | EditorApp |
+| Ctrl/⌘+Shift+] / [ | Bring the selection to the front / send it to the back (`restackSelection`); read by `event.code`, since Shift changes the character | EditorApp |
+| F2 | Rename the selected box (edit a text box), or type a selected line's caption (Visio's Edit text) | EditorApp |
+| Ctrl/⌘ + / −, Ctrl/⌘+0 | Zoom in, out, to 100% (instead of the browser zooming the page) | `ZoomKeys` in Canvas |
+| Shift+1 / Shift+2 | Fit everything / fit the selection | `ZoomKeys` in Canvas |
+| F5 | Present (see [presentation mode](#presentation-mode--sharedpresentationts-presentbartsx)); in a presentation, the arrow keys, Page Up/Down, Space, Home and End move between tabs, and Esc or F5 stop | EditorApp |
 | ? | Show/hide the shortcuts list | EditorApp |
 | ←/→, Home/End on a focused tab | Move between tabs | SectionTabs |
 
@@ -159,12 +164,34 @@ and every change React Flow reports is turned into a store action.
 | `onEdgesChange` | Delete key → `deleteConnections`; clicking a connection → `setSelectedEdge`. |
 | `onBeforeDelete` | When nodes are deleted, React Flow also reports their connections as deleted. The store already removes those, so they're filtered out here to keep it **one** undo step. Goes through `requestDelete` (`deletePrompt.ts`): when a container that holds components is among the nodes, `DeleteContainerDialog` asks **Keep components** (the default) or **Delete everything** first. Nodes and selected connections are deleted in one undo step (`deleteNodes` with `edgeIds`). A box selection or Select all picks up a container's components with it, so deleting them silently was easy to do by accident. |
 | `onPaneClick` | Clears the selection. |
+| `onNodeContextMenu`, `onSelectionContextMenu`, `onPaneContextMenu` | Open `CanvasMenu` (below). Right-clicking a box that isn't selected selects it alone; on a selected one the selection stays. From the keyboard (context-menu key, Shift+F10) the menu opens by the box. Not in view mode. |
+| `elevateNodesOnSelect={false}` | A selected box keeps its place in front or behind, as in Visio. React Flow's default lifts a selected box above everything, which made Send to back look like it did nothing until the selection was cleared. |
+| `ZoomBar` instead of `<Controls />` | −, the zoom as a percentage (a menu of 50–200%, Fit everything, Fit selection), +, fit. React Flow's controls didn't show the zoom. |
 | `onDragOver` / `onDrop` | Palette drag-and-drop: drops a container centred on the cursor, or a component into the top-most container under the cursor (`findContainerAtPoint`), kept clear of its header. |
 | No grid snap | Drags move to whole pixels and snap to other boxes' edges and middles within 6 screen px (`snapDrag` + `guides.ts`), drawing pink alignment guides, orange px gaps and an x/y readout; Alt moves freely. Resizes snap the same way (`snapResizeChanges` + `snapResize`) and show W × H. |
 | `minZoom 0.2`, `maxZoom 2`, `fitView` | Sensible zoom range; open fitted to content. |
 | `selectionMode={Partial}` | Box selection includes nodes it only partly covers (easier on dense diagrams). |
 | `colorMode` | Follows the app theme once mounted (avoids a hydration flash). |
 | `<MiniMap>` | Only at ≥768px wide (`useIsWide` via `matchMedia`): on a phone it would cover the canvas. |
+
+### Right-click menus — `CanvasMenu.tsx`, `EdgeMenu.tsx`, `shared/ContextMenu.tsx`
+
+As in Visio, right-clicking is the quickest way to what you do to a shape, and every item shows its shortcut so the
+menu teaches them. All three menus share `ContextMenu` (kept inside the window, focus on the first item, ↑ ↓ Home End,
+Esc gives focus back, closed by pressing elsewhere, the wheel, resizing or leaving the window).
+
+- **A box or the selection:** Open internal design (a component on a tab), Rename / Edit text (one box; F2), Details
+  (shows the details panel), Cut, Copy, Paste here, Duplicate, Bring to front, Send to back, Group in container,
+  Ungroup, Fit to contents and Tidy layout (a container), Zoom to this, Delete (through `requestDelete`, so a container's
+  components are asked about).
+- **The empty canvas:** Paste here, Add component / container / text here (centred on the pointer), Select all, Fit
+  everything.
+- **Paste here** is `paste(at)`: the top-left of what was copied goes at the point, and boxes not copied with their
+  container are dropped into whatever container is under them (`dropIntoContainers`), in one undo step.
+- **Front and back** (`restackNodes` in `layout.ts`, tested): *front* sets `zIndex` above every box on the canvas, so a
+  component in a container also comes in front of other containers' contents; *back* puts boxes behind the others
+  beside them (same container, or the canvas): a box can't go behind its own container, since React Flow always draws
+  children above their parent. Nothing changing makes no undo step.
 
 ### Pixel precision — `guides.ts` and `PixelGuides.tsx`
 
@@ -434,15 +461,42 @@ panel is showing (`PanelTitle`'s `action`).
 
 | Selection | Panel | Contents |
 | --- | --- | --- |
-| A connection | **Connection** | From → To (click to select either end), What flows, Protocol, Description, Arrows (one way / both / none), Line (solid / dashed), Reverse, Delete |
-| Several nodes | **N items selected** | Align (6), Distribute & size (4), Color all, Grouping (Group in container; Ungroup when a container is involved), Duplicate, Delete all |
+| A connection | **Connection** | From → To (click to select either end), What flows, Protocol, Description, Arrows (one way / both / none), Line (solid / dashed), **Colour and thickness** (colour picker, Thin / Normal / Thick / Heavy), **Arrowheads** (filled / open), Reverse, Delete. With several lines selected, arrows, route, sides, line, colour, thickness and arrowheads change them all (`updateConnections`, one undo step); the text fields are the line clicked. |
+| Several nodes | **N items selected** | Align (6), Distribute & size (4), Color all, then with two or more components **Technology, Owner, Shape and Icon for all of them** (`updateComponents`: a field shows the shared value, or says "Mixed"; what's set goes to every selected component, other boxes untouched), Grouping (Group in container; Ungroup when a container is involved), Duplicate, Delete all |
 | Nothing (on a tab) | **Diagram** | Show technology and Show step numbers switches, **Flow** (Number in flow order, Tidy left to right, Tidy top to bottom; tidy is one undo step and refits the view), **On this canvas** (counts, and categories that select their items), Fit all containers (if any are nested), a how-to hint |
-| A text box | **Text box** | Text (a textarea), Size (10–48 px), Bold, Align, Position & size, Comments, Delete |
+| A text box | **Text box** (or **Legend box**) | Text (a legend box's Title), Shows (legend box: categories used here, or every one), Size (10–48 px), Bold, Align, Position & size, Comments, Delete |
 | Nothing (in an internal design) | **Internal design** | The component it belongs to, its technology and description, **its connections at L1** (click to go to the neighbour; ✓ when drawn here), Add L1 neighbours as context, Back, then the same as on a tab |
 | One node | **Component** / **Container** | "In *container*" link, Label (blank → default on blur), **Position & size** (X, Y, W, H in whole px, relative to the container for a component in one; arrow keys step 1, Shift 10; `setNodeGeometry` grows the container to keep it inside), Color (legend swatches), **Shape** (components: the seven flowchart shapes), Icon (components only: None plus the built-in set), Technology (components only), Owner, Description, Notes (grows with the text; + Assumption / Risk / Open question / Decision starters), then: Connections (list + "Connect to…" picker, with Components and Containers groups; containers have it too) and **Internal design (L2)** for components on a tab; Header, Outline and Layout (Tidy, Fit, Ungroup) for containers; Group in container (components not in one); Delete |
 
 **Why "Connect to…" exists as well as dragging:** dragging between small handles is hard on touch screens and for
 keyboard users. The picker suggests sensible sides with `suggestConnectionSides` (the sides facing each other).
+
+### Your own icons — `features/customIcons.ts`
+
+The Icon picker ends with the diagram's own icons and **Add your own…** (several files at once). Each picture (PNG,
+JPEG, WebP or SVG: cloud providers ship SVG) is drawn centred into a 48 px PNG (`iconFromFile`) and kept in
+`diagram.icons`, named from its file; the same picture twice is the icon already there. Picking a component's own
+icon shows **Remove "…" from the diagram**, which takes it off every component too, in one undo step. Search, Compare,
+the component CSV and the solution document name them like built-in icons (`iconLabel`). Code exports leave icons out,
+as before. Copying a component to another diagram doesn't bring its own icon along.
+
+## Legend boxes
+
+A **legend box** is a text box with `legend` set (`TextNode.tsx` draws it): its text is the title, then a swatch and
+name per category. "Used here" lists what boxes on this canvas are coloured with, in the legend's order; "Every
+category" lists them all; renaming, recolouring or reordering in the Legend panel shows straight away. Being a text box,
+it moves, resizes, copies, goes into containers and undoes like one, is in every picture export, and stays out of
+component lists, comparisons and code exports. Added from the palette (**Legend box**, also by dragging), the
+canvas's right-click menu, or **Show on canvas** in the Legend panel (to the right of what's there, then shown).
+
+## Presentation mode — `shared/presentation.ts`, `PresentBar.tsx`
+
+As Visio's: **F5** (instead of reloading the page, which would lose unsaved work) or the toolbar's ▶ button. The
+browser goes full screen where it allows; the toolbar, tabs, panels and minimap go, the view is read-only, the
+selection is cleared, an internal design closes to its tab, and every tab is fitted whole (again when the screen size
+changes). ← → ↑ ↓, Page Up / Down, Space, Home and End move between tabs (navigation, not edits); a faint bar at the
+bottom shows the tab and its number, back, next and Exit. Esc, F5 again, Exit or leaving full screen stops it.
+Ctrl/⌘+S still saves. Screen state only: nothing in the file changes.
 
 ## `LegendPanel.tsx` — categories
 

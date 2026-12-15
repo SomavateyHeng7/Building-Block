@@ -1,15 +1,15 @@
 "use client";
 
-import { memo, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { BaseEdge, EdgeLabelRenderer, Position as Side, useReactFlow, useStore, useStoreApi, type EdgeProps } from "@xyflow/react";
 import { EdgeCommentMarker } from "../nodes/CommentMarker";
 import { connectionPath, type FlowEdge, type FlowNode } from "@/lib/diagram/layout/flowAdapter";
 import { lineHits, moveMiddleRun, roundedPath, routeAround, samplePath } from "@/lib/diagram/layout/avoid";
 import { applyEndRuns, applyRuns, followRun, movableRuns, runsBetween, snapRun, stepCorners } from "@/lib/diagram/layout/runs";
-import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, selectedEdgeIdsOf, useDiagramStore } from "@/lib/diagram/store";
 import { suggestConnectionSides } from "@/lib/diagram/layout/layout";
 import { useHoppedPath } from "./drawnLines";
-import { boxesNear, componentBoxes, NEAR_LINE, readBoxes } from "./componentBoxes";
+import { boxesNear, componentBoxes, NEAR_LINE, nextComponent, readBoxes } from "./componentBoxes";
 import { GRAB_HOLES_ID } from "./GrabHoles";
 import { clearOfCaption } from "./handlePlacement";
 import type { ComponentProps } from "react";
@@ -18,6 +18,7 @@ import type { ConnectionSide, Position } from "@/lib/diagram/types";
 import { useReadOnly } from "@/components/editor/shared/viewMode";
 import { stopEditingEdge, useEdgeEditing } from "./edgeEditing";
 import { useSplice } from "./splice";
+import { distanceToPiece, setGroupDrag, useGroupDrag, type GroupDrag } from "./groupDrag";
 
 const CAPTION_FIELD =
   "nodrag nopan w-32 min-w-0 rounded border border-zinc-300 bg-white px-1.5 py-1 text-xs text-zinc-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 pointer-coarse:text-base dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
@@ -180,7 +181,7 @@ const SNAP_REACH = 6;
 /** How far (canvas px) around a line a component can be and still be something its runs line up with. */
 const SNAP_NEAR = 160;
 
-type LineDrag =
+type LineDrag = (
   | {
       kind: "run";
       screen: Position;
@@ -196,14 +197,29 @@ type LineDrag =
     }
   | { kind: "bend"; screen: Position; start: Position; moving: boolean; bend: Position }
   | { kind: "label"; screen: Position; start: Position; moving: boolean; offset: Position }
-  | { kind: "end"; screen: Position; start: Position; moving: boolean; end: "source" | "target" };
+  | { kind: "end"; screen: Position; start: Position; moving: boolean; end: "source" | "target" }
+) & {
+  /** Set when several lines are selected and move together: the key their edits are recorded under. */
+  group?: string;
+};
+
+// Each drag of several lines together gets its own undo key.
+let groupDrags = 0;
+const nextGroupKey = (id: string) => `lines:${id}:${++groupDrags}`;
 
 /**
- * The line itself, with a hop wherever a sideways run crosses another line's upright run (right-angled lines only;
- * `corners` is the line's corners as JSON, "" for curves and straight lines).
+ * The line itself, with a hop wherever it crosses another line and is the one that hops (`layout/hops.ts`).
+ * `corners` is the line's corners as JSON (points along it for a curve, which is hopped over but doesn't hop).
  */
-function HoppedEdge({ id, corners, radius, path, ...props }: ComponentProps<typeof BaseEdge> & { id: string; corners: string; radius: number }) {
-  const hopped = useHoppedPath(id, corners, radius);
+function HoppedEdge({
+  id,
+  corners,
+  radius,
+  hops,
+  path,
+  ...props
+}: ComponentProps<typeof BaseEdge> & { id: string; corners: string; radius: number; hops: boolean }) {
+  const hopped = useHoppedPath(id, corners, radius, hops);
   return <BaseEdge {...props} path={hopped || path} />;
 }
 
@@ -335,8 +351,11 @@ function ConnectionEdgeComponent({
     };
   }, [sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, shift, shape, bend, runs, endRuns, nearby]);
 
-  // Right-angled lines are shared so lines can hop where they cross (`HoppedEdge`).
-  const corners = drawn ? JSON.stringify(drawn.points) : "";
+  // Every line is shared so lines can hop where they cross (`HoppedEdge`): by its corners, or, for a curve, by
+  // points along it. Curves are only hopped over.
+  const corners = useMemo(() => JSON.stringify(drawn ? drawn.points : samplePath(path)), [drawn, path]);
+  const hops = !!drawn || shape === "straight";
+  const cornerRadius = drawn ? (shape === "curved" ? 28 : 5) : 0;
 
   // The caption: in the middle of the line, or where it was dragged to.
   const captionX = labelX + (labelOffset?.x ?? 0);
@@ -423,7 +442,20 @@ function ConnectionEdgeComponent({
       if (Math.hypot(event.clientX - current.screen.x, event.clientY - current.screen.y) < DRAG_THRESHOLD) return;
       current.moving = true;
       if (!selected) setSelectedEdge(id);
+      // One of several selected lines: the others move with it (see `groupDrag.ts`).
+      const together = selectedEdgeIdsOf(useDiagramStore.getState());
+      if (selected && together.length > 1 && together.includes(id) && (current.kind === "run" || current.kind === "bend")) {
+        current.group = nextGroupKey(id);
+        setGroupDrag({
+          leader: id,
+          key: current.group,
+          start: current.start,
+          axis: current.kind === "run" ? current.handle.axis : null,
+          delta: { x: 0, y: 0 },
+        });
+      }
     }
+    const together = current.group ? { coalesceKey: current.group } : undefined;
     const point = screenToFlowPosition({ x: event.clientX, y: event.clientY });
     if (current.kind === "end") {
       setEndDrag({ end: current.end, pointer: point, caught: catchEnd(event, current.end) });
@@ -443,7 +475,9 @@ function ConnectionEdgeComponent({
       const { handle } = current;
       const wanted = current.origin + point[handle.axis] - current.start[handle.axis];
       const landed = event.altKey ? wanted : snapRun(wanted, current.targets, SNAP_REACH / zoom);
-      setOffset(handle, snap(current.offset + landed - current.origin), current.runs, current.endRuns);
+      const offset = snap(current.offset + landed - current.origin);
+      setOffset(handle, offset, current.runs, current.endRuns, together);
+      if (current.group) shareDelta(current.group, { x: 0, y: 0, [handle.axis]: offset - current.offset });
       return;
     }
     const next = {
@@ -451,13 +485,20 @@ function ConnectionEdgeComponent({
       y: snap(current.bend.y + point.y - current.start.y),
     };
     if (next.x !== bend?.x || next.y !== bend?.y) {
-      updateConnection(id, { bend: next.x || next.y ? next : undefined });
+      updateConnection(id, { bend: next.x || next.y ? next : undefined }, together);
     }
+    if (current.group) shareDelta(current.group, { x: next.x - current.bend.x, y: next.y - current.bend.y });
+  }
+
+  function shareDelta(key: string, delta: Position) {
+    const shared = useGroupDrag.getState().drag;
+    if (shared?.key === key && (shared.delta.x !== delta.x || shared.delta.y !== delta.y)) setGroupDrag({ ...shared, delta });
   }
 
   function finishDrag() {
     const current = drag.current;
     drag.current = null;
+    if (current?.group) setGroupDrag(null);
     if (current?.kind === "end") {
       if (current.moving && endDrag?.caught) finishEnd(current.end, endDrag.caught);
       setEndDrag(null);
@@ -531,30 +572,40 @@ function ConnectionEdgeComponent({
   }
 
   /** Puts a run `offset` from where it's drawn by default, given the line's other offsets. */
-  function setOffset(handle: RunHandle, offset: number, inners: number[], ends: [number, number]) {
+  function setOffset(handle: RunHandle, offset: number, inners: number[], ends: [number, number], options?: { coalesceKey: string }) {
     if (handle.which === "inner") {
       const next = [...inners];
       next[handle.k] = offset;
       if (next.some((value, n) => value !== (runs?.[n] ?? 0)) || bend) {
-        updateConnection(id, { runs: next.some(Boolean) ? next : undefined, bend: undefined });
+        updateConnection(id, { runs: next.some(Boolean) ? next : undefined, bend: undefined }, options);
       }
       return;
     }
     const next: [number, number] = [...ends];
     next[handle.which === "first" ? 0 : 1] = offset;
     if (next[0] !== (endRuns?.[0] ?? 0) || next[1] !== (endRuns?.[1] ?? 0)) {
-      updateConnection(id, { endRuns: next[0] || next[1] ? next : undefined });
+      updateConnection(id, { endRuns: next[0] || next[1] ? next : undefined }, options);
     }
   }
 
-  /** A focused end dot moves its end round its box with the arrow keys: ↑ to the top side, → to the right, and so on. */
+  /**
+   * A focused end dot moves its end with the arrow keys: round its box (↑ to the top side, → to the right, and so
+   * on), or with Alt to the next component that way, joined on the sides that face each other.
+   */
   function moveEndSide(event: ReactKeyboardEvent<Element>, end: "source" | "target") {
     const sides: Record<string, ConnectionSide> = { ArrowUp: "top", ArrowRight: "right", ArrowDown: "bottom", ArrowLeft: "left" };
     const side = sides[event.key];
     if (!side) return;
     event.preventDefault();
     event.stopPropagation();
-    finishEnd(end, { nodeId: end === "source" ? source : target, side, at: { x: 0, y: 0 } });
+    const own = end === "source" ? source : target;
+    if (!event.altKey) {
+      finishEnd(end, { nodeId: own, side, at: { x: 0, y: 0 } });
+      return;
+    }
+    const boxes = componentBoxes(flowStore.getState().nodes as FlowNode[]);
+    const next = nextComponent(boxes, own, end === "source" ? target : source, side);
+    if (next) finishEnd(end, { nodeId: next, side: null, at: { x: 0, y: 0 } });
   }
 
   /** A focused bar moves its run with the arrow keys across it: 1 px, or 10 with Shift, like a box. */
@@ -571,6 +622,55 @@ function ConnectionEdgeComponent({
   }
 
   const draggable = !readOnly && !editing;
+
+  // Moving with another selected line that's being dragged (`groupDrag.ts`): this line's run nearest where that drag
+  // started, running the same way, moves as far; a line without runs moves its middle.
+  const following = useRef<
+    | { key: string; kind: "run"; handle: RunHandle; offset: number; runs: number[]; endRuns: [number, number] }
+    | { key: string; kind: "bend"; bend: Position }
+    | { key: string; kind: "none" }
+    | null
+  >(null);
+  const follow = useRef<(shared: GroupDrag | null) => void>(() => {});
+  useLayoutEffect(() => {
+    follow.current = (shared) => {
+      if (!shared || shared.leader === id || !selected || readOnly) {
+        following.current = null;
+        return;
+      }
+      let state = following.current;
+      if (state?.key !== shared.key) {
+        const candidates = handles.filter((handle) => !shared.axis || handle.axis === shared.axis);
+        const nearest = candidates
+          .map((handle) => ({ handle, gap: distanceToPiece(shared.start, handle.from, handle.to) }))
+          .sort((a, b) => a.gap - b.gap)[0]?.handle;
+        if (nearest && startRuns) {
+          const offset = nearest.which === "inner" ? (startRuns[nearest.k] ?? 0) : (endRuns?.[nearest.which === "first" ? 0 : 1] ?? 0);
+          state = {
+            key: shared.key,
+            kind: "run",
+            handle: nearest,
+            offset,
+            runs: inner.map((_, n) => startRuns[n] ?? 0),
+            endRuns: [endRuns?.[0] ?? 0, endRuns?.[1] ?? 0],
+          };
+        } else if (!handles.length) {
+          state = { key: shared.key, kind: "bend", bend: bend ?? { x: 0, y: 0 } };
+        } else {
+          state = { key: shared.key, kind: "none" };
+        }
+        following.current = state;
+      }
+      const options = { coalesceKey: shared.key };
+      if (state.kind === "run") {
+        setOffset(state.handle, snap(state.offset + shared.delta[state.handle.axis]), state.runs, state.endRuns, options);
+      } else if (state.kind === "bend") {
+        const next = { x: snap(state.bend.x + shared.delta.x), y: snap(state.bend.y + shared.delta.y) };
+        if (next.x !== bend?.x || next.y !== bend?.y) updateConnection(id, { bend: next.x || next.y ? next : undefined }, options);
+      }
+    };
+  });
+  useEffect(() => useGroupDrag.subscribe((state) => follow.current(state.drag)), []);
   // The two ends as drawn (lines side by side included), where they can be dragged onto another box or side.
   const lineEnds = [
     { end: "source" as const, x: sourceX + (shift?.source.x ?? 0), y: sourceY + (shift?.source.y ?? 0), out: outward(sourcePosition) },
@@ -635,7 +735,8 @@ function ConnectionEdgeComponent({
       <HoppedEdge
         id={id}
         corners={corners}
-        radius={shape === "curved" ? 28 : 5}
+        radius={cornerRadius}
+        hops={hops}
         path={path}
         labelX={captionX}
         labelY={captionY}
@@ -670,8 +771,8 @@ function ConnectionEdgeComponent({
             <button
               key={end}
               type="button"
-              title="Drag onto another component, or one of its dots, to move this end; arrow keys move it to another side"
-              aria-label={`${end === "source" ? "Move the start of the line" : "Move the end of the line"} (arrow keys: to that side of its component)`}
+              title="Drag onto another component, or one of its dots, to move this end; arrow keys move it to another side, Alt and arrow keys to the next component"
+              aria-label={`${end === "source" ? "Move the start of the line" : "Move the end of the line"} (arrow keys: to that side of its component; Alt and arrow keys: to the next component that way)`}
               className="bb-line-end nodrag nopan absolute flex h-6 w-6 min-h-0 cursor-move touch-none items-center justify-center rounded-full"
               style={{
                 transform: `translate(${x + (out.x * END_HANDLE_OUT) / zoom}px, ${y + (out.y * END_HANDLE_OUT) / zoom}px) ${handleScale} translate(-50%, -50%)`,

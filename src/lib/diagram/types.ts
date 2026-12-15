@@ -1,5 +1,6 @@
 import type { Checkpoint } from "./persistence/checkpoints";
 import type { ComponentIconKey } from "./features/componentIcons";
+import type { CustomIconKey } from "./features/customIcons";
 
 /** Key of a LegendEntry. Legends are user-defined, so any string is valid. */
 export type BlockColorKey = string;
@@ -68,8 +69,8 @@ export interface BlockNodeData extends NodeDetails {
   /** Undefined when unassigned, e.g. after its legend entry was removed. */
   colorKey?: BlockColorKey;
   containerId: string | null;
-  /** A built-in icon shown beside the name; absent means none. */
-  icon?: ComponentIconKey;
+  /** A built-in icon, or one of the diagram's own (`Diagram.icons`), shown beside the name; absent means none. */
+  icon?: ComponentIconKey | CustomIconKey;
   /** Defaults to "process" (a box). */
   shape?: BlockShape;
   /** The component's internal design (L2). Absent until something is drawn in it. */
@@ -103,6 +104,11 @@ export interface TextNodeData extends NodeDetails {
   /** Defaults to "left". */
   align?: TextAlign;
   bold?: boolean;
+  /**
+   * A legend box: under the text (its title) it lists the legend's categories, those used on this canvas or all of
+   * them, with their colours, and keeps up as they change. Absent: a plain text box.
+   */
+  legend?: "used" | "all";
 }
 
 export type DiagramNodeData = ContainerNodeData | BlockNodeData | TextNodeData;
@@ -124,6 +130,10 @@ export type ConnectionDirection = "forward" | "both" | "none";
 export type ConnectionLineStyle = "solid" | "dashed";
 /** How the line runs: in right angles, as a curve, or straight from end to end. */
 export type ConnectionShape = "step" | "curved" | "straight";
+/** How thick a line is drawn; absent is the usual weight. */
+export type ConnectionWeight = "thin" | "thick" | "heavy";
+/** The arrowheads' look: filled (the default) or open, as in Visio's line ends. */
+export type ConnectionArrowhead = "filled" | "open";
 
 /** A line between two components: how they interact (L1). */
 export interface DiagramEdge {
@@ -149,6 +159,12 @@ export interface DiagramEdge {
   style?: ConnectionLineStyle;
   /** Defaults to "step" (right angles). */
   shape?: ConnectionShape;
+  /** The line's colour, #rrggbb, e.g. to tell flows apart; absent is the theme's grey. */
+  color?: string;
+  /** Absent is the usual weight. */
+  weight?: ConnectionWeight;
+  /** Absent is filled. */
+  arrowhead?: ConnectionArrowhead;
   /**
    * Where this connection comes in the flow (1, 2, 3…). Shown on the line while the diagram's
    * `numberConnections` is on; set by "Number in flow order" or typed in.
@@ -282,6 +298,14 @@ export interface ReviewComment {
   resolved?: boolean;
 }
 
+/** A picture someone added as a component icon, kept in the file (see customIcons.ts). */
+export interface CustomIcon {
+  key: CustomIconKey;
+  label: string;
+  /** A small PNG as a data address. */
+  image: string;
+}
+
 /** A logo and an accent colour for exports. */
 export interface Branding {
   /** A small PNG, JPEG or WebP as a data address. */
@@ -305,6 +329,8 @@ export interface Diagram {
   numberConnections?: boolean;
   /** Added to exports: a logo and an accent colour. */
   branding?: Branding;
+  /** Icons added for this diagram, offered beside the built-in ones. */
+  icons?: CustomIcon[];
   /** Review comments, newest last. */
   comments?: ReviewComment[];
   /** Named snapshots of the diagram, oldest first (see checkpoints.ts). */
