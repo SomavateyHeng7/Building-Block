@@ -10,7 +10,8 @@ import {
 import { CHANGE_COLORS, type ChangeMarks } from "../features/compare";
 import { parentsFirst } from "./layout";
 import { parallelShifts, type EndShift } from "./routing";
-import type { DiagramEdge, DiagramNode, DiagramNodeData, Position } from "../types";
+import type { DiagramEdge, DiagramNode, DiagramNodeData, LineEndMark, Position } from "../types";
+import { isBuiltInMark, lineEnds } from "../lineEnds";
 
 export type FlowNode = Node<DiagramNodeData>;
 
@@ -18,8 +19,31 @@ export type FlowNode = Node<DiagramNodeData>;
 export interface ConnectionEdgeData extends Record<string, unknown> {
   shape: NonNullable<DiagramEdge["shape"]>;
   bend?: Position;
+  /** How far each run of a right-angled line is moved (`DiagramEdge.runs`). */
+  runs?: number[];
+  /** How far the first and last runs are moved (`DiagramEdge.endRuns`). */
+  endRuns?: [number, number];
+  /** How far the caption is moved off the middle of the line (`DiagramEdge.labelOffset`). */
+  labelOffset?: Position;
   /** Set when other connections would be drawn on top of this one: how far to move each end clear of them. */
   shift?: EndShift;
+  /** The ends React Flow's arrows can't draw (crow's foot, diamonds…), drawn by the line itself. */
+  marks?: EdgeMarks;
+  /** Where along its side each end joins, 0–1 (`DiagramEdge.sourceAt` / `targetAt`); absent is the middle. */
+  sourceAt?: number;
+  targetAt?: number;
+}
+
+export interface EdgeMarks {
+  start?: LineEndMark;
+  end?: LineEndMark;
+  color: string;
+  /** The canvas colour, for hollow marks. */
+  paper: string;
+  /** How much bigger than 16 px to draw them. */
+  scale: number;
+  /** The line's width, which the marks are stroked with. */
+  width: number;
 }
 
 export type FlowEdge = Edge<ConnectionEdgeData, "connection">;
@@ -45,7 +69,10 @@ export function toFlowNodes(nodes: DiagramNode[], selectedIds: ReadonlySet<strin
   ];
   return ordered.map((node) => {
     const selected = selectedIds.has(node.id);
-    const className = marks?.nodes.has(node.id) ? `bb-change bb-change-${marks.nodes.get(node.id)}` : undefined;
+    const changed = marks?.nodes.has(node.id) ? `bb-change bb-change-${marks.nodes.get(node.id)}` : undefined;
+    // A free line's box takes no clicks itself, only the line does (`FreeLineNode`): a slanting line doesn't cover what's under it.
+    const freeLine = node.data.kind === "text" && node.data.line ? "bb-free-line" : undefined;
+    const className = [changed, freeLine].filter(Boolean).join(" ") || undefined;
     const cached = flowNodeCache.get(node);
     if (cached && cached.selected === selected && cached.className === className) return cached.flow;
     const flow: FlowNode = {
@@ -62,7 +89,9 @@ export function toFlowNodes(nodes: DiagramNode[], selectedIds: ReadonlySet<strin
       className,
       // The name a screen reader gives the box when focus lands on it (the live region says the rest).
       ariaLabel:
-        node.type === "text"
+        node.data.kind === "text" && node.data.line
+          ? `Line${node.data.label ? `: ${node.data.label.slice(0, 80)}` : ""}`
+          : node.type === "text"
           ? `Text: ${node.data.label.slice(0, 80) || "empty"}`
           : `${node.data.label || "Untitled"}, ${node.type === "container" ? "container" : "component"}`,
       data: node.data,
@@ -130,9 +159,13 @@ export function numberedCaption(edge: Pick<DiagramEdge, "label" | "protocol" | "
  * With `marks`, changed connections are drawn in their change's colour. With `numbered`, each connection's step
  * number is shown in front of its text. Connections that would lie on top of each other are moved apart.
  */
+/** Each weight's stroke width in canvas pixels. */
+export const LINE_WEIGHTS = { thin: 1, normal: 1.75, thick: 3, heavy: 4.5 } as const;
+
 export function toFlowEdges(
   edges: DiagramEdge[],
-  selectedId: string | null,
+  /** The selected connection, or every selected one. */
+  selected: string | null | ReadonlySet<string>,
   dark: boolean,
   marks?: ChangeMarks | null,
   numbered = false,
@@ -140,12 +173,33 @@ export function toFlowEdges(
   names?: ReadonlyMap<string, string>,
 ): FlowEdge[] {
   const shifts = parallelShifts(edges);
+  const isSelected = (id: string) => (typeof selected === "string" || selected === null ? id === selected : selected.has(id));
   return edges.map((edge) => {
     const change = marks?.edges.get(edge.id);
-    const color = change ? CHANGE_COLORS[change] : dark ? "#a1a1aa" : "#52525b";
-    const direction = edge.direction ?? "forward";
-    const width = edge.id === selectedId || change ? 2.5 : 1.75;
-    const marker = { type: MarkerType.ArrowClosed, color, width: 16, height: 16 };
+    // A comparison's colours win over the line's own while it's shown.
+    const color = change ? CHANGE_COLORS[change] : (edge.color ?? (dark ? "#a1a1aa" : "#52525b"));
+    const weight = LINE_WEIGHTS[edge.weight ?? "normal"];
+    const width = isSelected(edge.id) || change ? Math.max(weight + 0.75, 2.5) : weight;
+    // Markers are sized in line widths, so they're scaled back to grow only a little with a thicker line.
+    const size = Math.round(16 * Math.sqrt(1.75 / width) * 10) / 10;
+    const ends = lineEnds(edge);
+    // Filled and open arrows are React Flow's own markers; the other marks are drawn by the line (`LineEndMarkers`).
+    const builtIn = (mark: LineEndMark) =>
+      mark === "none" || !isBuiltInMark(mark)
+        ? undefined
+        : { type: mark === "open" ? MarkerType.Arrow : MarkerType.ArrowClosed, color, width: size, height: size };
+    const drawnEnds: EdgeMarks | undefined =
+      !isBuiltInMark(ends.start) || !isBuiltInMark(ends.end)
+        ? {
+            ...(isBuiltInMark(ends.start) ? {} : { start: ends.start }),
+            ...(isBuiltInMark(ends.end) ? {} : { end: ends.end }),
+            color: isSelected(edge.id) ? "#2563eb" : color,
+            paper: dark ? "#09090b" : "#ffffff",
+            // The same scale as the arrows: a little bigger on a thick line.
+            scale: Math.round((size / 16) * Math.sqrt(width / 1.75) * 100) / 100,
+            width,
+          }
+        : undefined;
     const caption = numberedCaption(edge, numbered);
     const shift = shifts.get(edge.id);
     return {
@@ -156,8 +210,8 @@ export function toFlowEdges(
       targetHandle: edge.targetSide ?? null,
       type: "connection",
       ariaLabel: `Connection from ${names?.get(edge.source) ?? "a component"} to ${names?.get(edge.target) ?? "a component"}${caption ? `: ${caption}` : ""}`,
-      data: { shape: edge.shape ?? "step", ...(edge.bend ? { bend: edge.bend } : {}), ...(shift ? { shift } : {}) },
-      selected: edge.id === selectedId,
+      data: { shape: edge.shape ?? "step", ...(drawnEnds ? { marks: drawnEnds } : {}), ...(edge.sourceAt !== undefined ? { sourceAt: edge.sourceAt } : {}), ...(edge.targetAt !== undefined ? { targetAt: edge.targetAt } : {}), ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(edge.endRuns ? { endRuns: edge.endRuns } : {}), ...(edge.labelOffset ? { labelOffset: edge.labelOffset } : {}), ...(shift ? { shift } : {}) },
+      selected: isSelected(edge.id),
       interactionWidth: 24,
       label: caption || undefined,
       labelBgPadding: [6, 3] as [number, number],
@@ -165,12 +219,12 @@ export function toFlowEdges(
       // Explicit colours, not React Flow's CSS variables: image export renders outside the canvas, where those are undefined.
       labelStyle: { fontSize: 11, fontWeight: 500, fill: dark ? "#e4e4e7" : "#18181b" },
       labelBgStyle: { fill: dark ? "#18181b" : "#ffffff", fillOpacity: 1, stroke: change ? color : dark ? "#3f3f46" : "#d4d4d8" },
-      markerEnd: direction === "none" ? undefined : marker,
-      markerStart: direction === "both" ? marker : undefined,
+      markerEnd: builtIn(ends.end),
+      markerStart: builtIn(ends.start),
       style: {
-        stroke: edge.id === selectedId ? "#2563eb" : color,
+        stroke: isSelected(edge.id) ? "#2563eb" : color,
         strokeWidth: width,
-        strokeDasharray: edge.style === "dashed" ? "7 5" : undefined,
+        strokeDasharray: edge.style === "dashed" ? `${Math.round(weight * 4)} ${Math.round(weight * 3)}` : undefined,
       },
     };
   });

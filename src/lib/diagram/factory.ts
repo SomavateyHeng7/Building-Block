@@ -35,3 +35,12 @@ export function createBlankDiagram(name = "Untitled Diagram"): Diagram {
     updatedAt: now,
   };
 }
+
+/** A name as typed, without blank lines or spaces at the ends of its lines. */
+export function tidyName(value: string): string {
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
+}

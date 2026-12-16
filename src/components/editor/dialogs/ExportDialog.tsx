@@ -16,6 +16,7 @@ import {
 } from "@/lib/diagram/export/exportPlan";
 import type { Diagram } from "@/lib/diagram/types";
 import { logoFromFile } from "@/lib/diagram/export/branding";
+import { DEFAULT_PDF_PAGE, PAPER_SIZES, type PaperOrientation, type PaperSize, type PdfPageSetup } from "@/lib/diagram/export/export";
 import { useDiagramStore } from "@/lib/diagram/store";
 import { useDialogFocus } from "../shared/useDialogFocus";
 
@@ -28,10 +29,17 @@ export interface ExportChoice {
   theme: ExportTheme;
   /** Whether pictures get the legend strip under the diagram. */
   legend: boolean;
+  /** The paper PDFs are printed on. */
+  pdfPage: PdfPageSetup;
 }
 
 /** What's remembered between exports, per browser. */
-export type ExportPrefs = Pick<ExportChoice, "formats" | "bundle" | "theme"> & { legend?: boolean };
+export type ExportPrefs = Pick<ExportChoice, "formats" | "bundle" | "theme"> & { legend?: boolean; pdfPage?: PdfPageSetup };
+
+const PAPER_OPTIONS: { value: PaperSize; label: string }[] = [
+  { value: "fit", label: "Fit to diagram" },
+  ...Object.entries(PAPER_SIZES).map(([value, info]) => ({ value: value as PaperSize, label: info.label })),
+];
 
 const FORMAT_INFO: Record<ExportFormat, { label: string; hint: string }> = {
   png: { label: "PNG image", hint: "Slides and documents" },
@@ -194,6 +202,7 @@ export default function ExportDialog({
   const [bundle, setBundle] = useState<Bundle>(prefs.bundle);
   const [theme, setTheme] = useState<ExportTheme>(prefs.theme);
   const [legend, setLegend] = useState(prefs.legend ?? true);
+  const [pdfPage, setPdfPage] = useState<PdfPageSetup>(prefs.pdfPage ?? DEFAULT_PDF_PAGE);
   // Open "More formats" straight away if one of them was used last time, so a choice is never hidden.
   const [moreOpen, setMoreOpen] = useState(() => prefs.formats.some((format) => MORE_FORMATS.includes(format)));
   const [brandingOpen, setBrandingOpen] = useState(false);
@@ -387,6 +396,43 @@ export default function ExportDialog({
                     onChange={setTheme}
                   />
                 </Row>
+                {formats.includes("pdf") && (
+                  <>
+                    <Row label="PDF paper">
+                      <select
+                        aria-label="PDF paper size"
+                        value={pdfPage.paper}
+                        onChange={(event) => setPdfPage({ ...pdfPage, paper: event.target.value as PaperSize })}
+                        className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+                      >
+                        {PAPER_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </Row>
+                    {pdfPage.paper !== "fit" && (
+                      <Row label="Orientation">
+                        <Segmented
+                          label="PDF orientation"
+                          value={pdfPage.orientation}
+                          options={[
+                            { value: "auto" as PaperOrientation, label: "Auto" },
+                            { value: "landscape" as PaperOrientation, label: "Landscape" },
+                            { value: "portrait" as PaperOrientation, label: "Portrait" },
+                          ]}
+                          onChange={(orientation) => setPdfPage({ ...pdfPage, orientation })}
+                        />
+                      </Row>
+                    )}
+                    <p className="-mt-1 text-xs text-zinc-500">
+                      {pdfPage.paper === "fit"
+                        ? "Each page is the size of its picture: nothing is scaled. Choose a paper size to print."
+                        : "Each picture is scaled to fit the page inside half-inch margins, never cropped."}
+                    </p>
+                  </>
+                )}
                 <label className="flex cursor-pointer items-center justify-between gap-2 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
                   <span>
                     <span className="block text-sm font-medium">Include legend</span>
@@ -519,7 +565,7 @@ export default function ExportDialog({
               type="button"
               disabled={!!problem}
               className="max-w-full truncate rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
-              onClick={() => onExport({ formats, views: chosenViews, bundle, theme, legend })}
+              onClick={() => onExport({ formats, views: chosenViews, bundle, theme, legend, pdfPage })}
             >
               {problem ? "Download" : downloadLabel}
             </button>

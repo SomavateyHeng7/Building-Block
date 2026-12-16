@@ -110,6 +110,49 @@ button, a, summary, [role="button"], [role="tab"], [role="menuitem"], label {
     opacity: 0.85;
   }
 }
+/*
+ * Grabbing a line moves it (as in Visio): an invisible strip along each of its runs, about as wide as the line's
+ * own hit area.
+ */
+.react-flow .bb-line-grab {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  stroke-linecap: round;
+  pointer-events: stroke;
+}
+/* Pointing at a line shows what a drag would take: the run under the pointer in a soft band, the line in blue. */
+.react-flow .bb-line-grab:hover {
+  stroke: rgb(37 99 235 / 0.16);
+}
+/* !important: the line's colour is set inline (exports need it there). */
+.react-flow .react-flow__edge:has(.bb-line-grab:hover) .react-flow__edge-path {
+  stroke: #2563eb !important;
+}
+/* A caption that can be dragged off the middle of its line says so. The line under it leaves the pointer to the grab
+   strips beneath (which select and move it). */
+.react-flow .bb-caption-movable .react-flow__edge-textwrapper {
+  cursor: move;
+}
+/* A caption, drawn in the label layer above the lines (ConnectionEdge): placed in canvas space like a line's own
+   layer, and only its box takes presses. */
+.react-flow .bb-caption-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.react-flow .bb-caption-layer svg {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+.react-flow .bb-caption-layer .react-flow__edge-text {
+  pointer-events: none;
+  user-select: none;
+}
+.react-flow .bb-caption-movable .react-flow__edge-path {
+  pointer-events: none;
+}
 /* A round blue dot starts a connection: say so with the cursor, and keep it above the resize strips it sits on. */
 .react-flow .react-flow__handle.bb-handle {
   z-index: 2;
@@ -150,6 +193,12 @@ button, a, summary, [role="button"], [role="tab"], [role="menuitem"], label {
 .react-flow.bb-resizing .bb-quick-add {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+/* While a connection is drawn, the component under the pointer says it will take it (letting go anywhere on it connects). */
+.react-flow:has(.react-flow__handle.connectingfrom) .react-flow__node-block:hover:not(:has(.connectingfrom)) {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 .react-flow:has(.react-flow__handle.connectingfrom) .react-flow__resize-control {
   opacity: 0;
@@ -304,3 +353,15 @@ button, a, summary, [role="button"], [role="tab"], [role="menuitem"], label {
   opacity: 1;
   pointer-events: all;
 }
+
+/* Ctrl/⌘+drag copies the boxes (Canvas): the pointer says so, as Visio's does. */
+body.bb-drag-copy,
+body.bb-drag-copy .react-flow__node {
+  cursor: copy !important;
+}
+
+/* A free line's box takes no clicks; only the line, its end dots and its caption do, so a slanting line doesn't cover
+   the boxes under it (FreeLineNode). */
+.react-flow__node.bb-free-line { pointer-events: none !important; }
+.react-flow__node.bb-free-line .bb-free-line-hit { pointer-events: all; cursor: move; }
+.react-flow__node.bb-free-line svg path.bb-free-line-hit { pointer-events: stroke; }

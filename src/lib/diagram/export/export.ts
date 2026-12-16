@@ -1,5 +1,5 @@
 import type { Rect } from "@xyflow/react";
-import { componentIcon } from "../features/componentIcons";
+import { iconLabel } from "../features/customIcons";
 import type { ActiveView } from "../store";
 import { hasBranding, LOGO_HEIGHT } from "./branding";
 import type { Branding, Diagram, DiagramEdge, DiagramNode, DiagramSection, LegendEntry } from "../types";
@@ -192,17 +192,59 @@ export async function canvasToPng(canvas: HTMLCanvasElement): Promise<Blob> {
   return blob;
 }
 
-/** A PDF with one page per picture, each page sized to its picture so nothing is scaled down or cropped. */
-export async function pdfFromPages(pages: RenderedComposite[]): Promise<Blob> {
-  const { jsPDF } = await import("jspdf");
-  const orient = (page: RenderedComposite) => (page.width >= page.height ? "landscape" : "portrait");
-  const [first, ...rest] = pages;
-  const pdf = new jsPDF({ orientation: orient(first), unit: "pt", format: [first.width, first.height] });
-  pdf.addImage(first.canvas.toDataURL("image/png"), "PNG", 0, 0, first.width, first.height);
-  for (const page of rest) {
-    pdf.addPage([page.width, page.height], orient(page));
-    pdf.addImage(page.canvas.toDataURL("image/png"), "PNG", 0, 0, page.width, page.height);
+/** The paper a PDF is printed on: "fit" sizes each page to its picture (nothing is scaled or cropped). */
+export type PaperSize = "fit" | "a4" | "a3" | "letter" | "legal";
+export type PaperOrientation = "auto" | "landscape" | "portrait";
+export interface PdfPageSetup {
+  paper: PaperSize;
+  /** "auto" turns the page the way the picture is wider. */
+  orientation: PaperOrientation;
+}
+export const DEFAULT_PDF_PAGE: PdfPageSetup = { paper: "fit", orientation: "auto" };
+
+/** Portrait width × height in PDF points (1/72 inch). */
+export const PAPER_SIZES: Record<Exclude<PaperSize, "fit">, { label: string; width: number; height: number }> = {
+  a4: { label: "A4", width: 595.28, height: 841.89 },
+  a3: { label: "A3", width: 841.89, height: 1190.55 },
+  letter: { label: "Letter", width: 612, height: 792 },
+  legal: { label: "Legal", width: 612, height: 1008 },
+};
+/** Half an inch round the picture on paper, as printers need. */
+const PAPER_MARGIN = 36;
+/** Pictures are rendered at 2×, so they can grow that much on paper before they blur. */
+const MAX_PAPER_SCALE = 2;
+
+/**
+ * Where a picture goes on a PDF page: on "fit" paper the page is the picture; on a paper size the page is turned as
+ * asked (or as the picture is wider) and the picture is scaled to fit inside the margins, centred, never cropped.
+ */
+export function pdfPageLayout(picture: { width: number; height: number }, setup: PdfPageSetup = DEFAULT_PDF_PAGE) {
+  if (setup.paper === "fit") {
+    return { pageWidth: picture.width, pageHeight: picture.height, x: 0, y: 0, width: picture.width, height: picture.height };
   }
+  const paper = PAPER_SIZES[setup.paper];
+  const landscape = setup.orientation === "auto" ? picture.width > picture.height : setup.orientation === "landscape";
+  const pageWidth = landscape ? paper.height : paper.width;
+  const pageHeight = landscape ? paper.width : paper.height;
+  const scale = Math.min((pageWidth - 2 * PAPER_MARGIN) / picture.width, (pageHeight - 2 * PAPER_MARGIN) / picture.height, MAX_PAPER_SCALE);
+  const width = picture.width * scale;
+  const height = picture.height * scale;
+  return { pageWidth, pageHeight, x: (pageWidth - width) / 2, y: (pageHeight - height) / 2, width, height };
+}
+
+/** A PDF with one page per picture: each page sized to its picture, or on the paper chosen (`pdfPageLayout`). */
+export async function pdfFromPages(pages: RenderedComposite[], setup: PdfPageSetup = DEFAULT_PDF_PAGE): Promise<Blob> {
+  const { jsPDF } = await import("jspdf");
+  let pdf: InstanceType<typeof jsPDF> | null = null;
+  for (const page of pages) {
+    const layout = pdfPageLayout(page, setup);
+    const format: [number, number] = [layout.pageWidth, layout.pageHeight];
+    const orientation = layout.pageWidth >= layout.pageHeight ? "landscape" : "portrait";
+    if (!pdf) pdf = new jsPDF({ orientation, unit: "pt", format });
+    else pdf.addPage(format, orientation);
+    pdf.addImage(page.canvas.toDataURL("image/png"), "PNG", layout.x, layout.y, layout.width, layout.height);
+  }
+  if (!pdf) throw new Error("Nothing to put in the PDF");
   return pdf.output("blob");
 }
 
@@ -278,7 +320,7 @@ export function componentRows(diagram: Diagram): string[][] {
           node.data.label,
           parent?.data.label ?? "",
           node.data.colorKey ? (categories.get(node.data.colorKey) ?? "") : "",
-          node.data.kind === "block" ? (componentIcon(node.data.icon)?.label ?? "") : "",
+          node.data.kind === "block" ? iconLabel(node.data.icon, diagram.icons) : "",
           node.data.technology ?? "",
           node.data.owner ?? "",
           node.data.description ?? "",

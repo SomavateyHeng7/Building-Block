@@ -23,6 +23,9 @@ import Announcer from "./shared/Announcer";
 import DeleteContainerDialog from "./dialogs/DeleteContainerDialog";
 import { ungroup } from "./shared/deletePrompt";
 import { startEditingEdge } from "./canvas/edges/edgeEditing";
+import { requestRename } from "./canvas/nodes/renameRequest";
+import PresentBar from "./PresentBar";
+import { presentTab, startPresenting, stopPresenting, usePresentation } from "./shared/presentation";
 import { useDetailsRequest } from "./shared/detailsPanel";
 import { Icon } from "./shared/Icon";
 import PanelToggle from "./panels/PanelToggle";
@@ -30,7 +33,7 @@ import { useDocumentTitle } from "./shared/documentTitle";
 import { EDITOR_TITLE, editorTitle } from "@/lib/editor/editorTitle";
 import ViewSheet from "./canvas/ViewSheet";
 import { ReadOnlyContext, useMediaQuery } from "./shared/viewMode";
-import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, hasCopiedStyle, notePointerDown, notePointerUp, useDiagramStore } from "@/lib/diagram/store";
 import { nextSlotInContainer, nudgeNodes } from "@/lib/diagram/layout/layout";
 import { saveDiagramToFile, supportsFilePicker, useFileStore, useIsDirty } from "@/lib/diagram/persistence/file";
 import { clearRecoveryCopy, isRecoveryEnabled, markLostUnsaved, useRecoveryEnabled, writeRecoveryCopy } from "@/lib/diagram/persistence/recovery";
@@ -72,7 +75,7 @@ export default function EditorApp() {
   const dirty = useIsDirty();
   useDocumentTitle(opened ? editorTitle(diagram.name, dirty) : EDITOR_TITLE);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState<false | "find" | "replace">(false);
   // Below the lg breakpoint the palette and properties panels are drawers over the canvas.
   const [drawer, setDrawer] = useState<"palette" | "properties" | null>(null);
   // On wide screens the panels sit beside the canvas and can be collapsed to give it more room.
@@ -81,13 +84,27 @@ export default function EditorApp() {
   const phone = useMediaQuery("(max-width: 767px)", false);
   const wide = useMediaQuery("(min-width: 1024px)", true);
   const [mode, setMode] = useState<"view" | "edit" | null>(null);
-  const readOnly = !wide && (mode ?? (phone ? "view" : "edit")) === "view";
+  const presenting = usePresentation((state) => state.presenting);
+  // Presenting is looking only, whatever the screen.
+  const readOnly = presenting || (!wide && (mode ?? (phone ? "view" : "edit")) === "view");
   const [legendOpen, setLegendOpen] = useState(false);
   // The keyboard handler is set up once, so it reads the mode from here.
   const readOnlyRef = useRef(readOnly);
   useEffect(() => {
     readOnlyRef.current = readOnly;
   }, [readOnly]);
+
+  // Undo history groups a drag by the press it's made with (see `commit` in the store), not by time alone.
+  useEffect(() => {
+    window.addEventListener("pointerdown", notePointerDown, true);
+    window.addEventListener("pointerup", notePointerUp, true);
+    window.addEventListener("pointercancel", notePointerUp, true);
+    return () => {
+      window.removeEventListener("pointerdown", notePointerDown, true);
+      window.removeEventListener("pointerup", notePointerUp, true);
+      window.removeEventListener("pointercancel", notePointerUp, true);
+    };
+  }, []);
 
   function switchMode(next: "view" | "edit") {
     setMode(next);
@@ -140,6 +157,20 @@ export default function EditorApp() {
     [],
   );
 
+  // Leaving full screen (the browser's own Esc, or its button) ends the presentation too.
+  useEffect(() => {
+    let wasFullscreen = false;
+    function handleChange() {
+      if (document.fullscreenElement) wasFullscreen = true;
+      else if (wasFullscreen) {
+        wasFullscreen = false;
+        stopPresenting();
+      }
+    }
+    document.addEventListener("fullscreenchange", handleChange);
+    return () => document.removeEventListener("fullscreenchange", handleChange);
+  }, []);
+
   // The diagram lives only in memory, so a fresh load (or a direct link) has nothing to edit yet.
   useEffect(() => {
     if (!opened) router.replace("/diagrams");
@@ -156,6 +187,24 @@ export default function EditorApp() {
     };
 
     function handleKeyDown(event: KeyboardEvent) {
+      // Presenting: the keys move between tabs and leave; nothing else (it's read-only, and the editor is hidden).
+      if (usePresentation.getState().presenting) {
+        const move: Record<string, Parameters<typeof presentTab>[0]> = {
+          ArrowRight: 1, ArrowDown: 1, PageDown: 1, " ": 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1, Home: "first", End: "last",
+        };
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") void saveDiagramToFile();
+        else if (event.key === "Escape" || event.key === "F5") stopPresenting();
+        else if (event.key in move && !event.metaKey && !event.ctrlKey && !event.altKey) presentTab(move[event.key]);
+        else return;
+        event.preventDefault();
+        return;
+      }
+      // F5 presents, as in Visio, instead of reloading the page (which would lose unsaved work).
+      if (event.key === "F5" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        if (!(event.target as HTMLElement | null)?.closest?.("[role='dialog'], [role='alertdialog']")) startPresenting();
+        return;
+      }
       // Save works from anywhere, including text fields.
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "s") {
         event.preventDefault();
@@ -172,7 +221,13 @@ export default function EditorApp() {
       // Finding things is reading, so it works in view mode too.
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        setSearchOpen(true);
+        setSearchOpen("find");
+        return;
+      }
+      // Visio's Replace (Ctrl+H on every system: ⌘+H would hide the browser on a Mac). Changing things, so not in View.
+      if (event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === "h" && !readOnlyRef.current) {
+        event.preventDefault();
+        setSearchOpen("replace");
         return;
       }
 
@@ -232,6 +287,12 @@ export default function EditorApp() {
           }
         }
         else if (event.key === "?") setHelpOpen((open) => !open);
+        else if (event.key === "F2") {
+          // Visio's Edit text: the selected box's name (a text box's text), or the selected line's caption.
+          if (store.selectedNodeIds.length === 1) requestRename(store.selectedNodeIds[0]);
+          else if (store.selectedEdgeId && !hasSelection) startEditingEdge(store.selectedEdgeId);
+          else return;
+        }
         else if (event.key.toLowerCase() === "t" && !event.shiftKey) {
           // Like B: into the selected container, or the selected box's container.
           const selected =
@@ -268,6 +329,23 @@ export default function EditorApp() {
       }
 
       const key = event.key.toLowerCase();
+      // Bring to front / send to back. By the key, not the character: Shift turns "]" into "}" (or more on other layouts).
+      if (event.shiftKey && (event.code === "BracketRight" || event.code === "BracketLeft")) {
+        if (!hasSelection) return;
+        event.preventDefault();
+        store.restackSelection(event.code === "BracketRight" ? "front" : "back");
+        return;
+      }
+      // Copy and paste a look (Visio's Format Painter, Office's Copy/Paste Formatting).
+      if (event.shiftKey && (key === "c" || key === "v")) {
+        event.preventDefault();
+        if (key === "c") {
+          if (store.copyStyle()) toast.info("Style copied", { description: "Select boxes or lines and press Ctrl/⌘+Shift+V to give them this look." });
+          else toast.info("Select one box or line to copy its style");
+        } else if (!hasCopiedStyle()) toast.info("Copy a style first", { description: "Select a box or line and press Ctrl/⌘+Shift+C." });
+        else if (!store.pasteStyle()) toast.info("Nothing selected could take that style");
+        return;
+      }
       if (key === "z" && !event.shiftKey) store.undo();
       else if ((key === "z" && event.shiftKey) || key === "y") store.redo();
       else if (key === "c" && hasSelection) store.copySelection();
@@ -361,10 +439,14 @@ export default function EditorApp() {
     <ReactFlowProvider>
       <ReadOnlyContext.Provider value={readOnly}>
       <div className="flex h-dvh w-full flex-col bg-zinc-100 pb-safe pt-safe px-safe dark:bg-zinc-900">
-        <Toolbar onShowShortcuts={() => setHelpOpen(true)} onSearch={() => setSearchOpen(true)} />
-        <SectionTabs />
-        <DetailBar />
-        <CompareBar />
+        {!presenting && (
+          <>
+            <Toolbar onShowShortcuts={() => setHelpOpen(true)} onSearch={() => setSearchOpen("find")} onPresent={startPresenting} />
+            <SectionTabs />
+            <DetailBar />
+            <CompareBar />
+          </>
+        )}
         <Announcer />
         <main aria-label="Diagram editor" className="relative flex min-h-0 flex-1 overflow-hidden">
           {drawer && (
@@ -376,7 +458,7 @@ export default function EditorApp() {
               onClick={() => setDrawer(null)}
             />
           )}
-          {hidden.palette && (
+          {hidden.palette && !presenting && (
             <div className={`${RAIL} border-r border-zinc-200 dark:border-zinc-800`}>
               <PanelToggle
                 side="left"
@@ -387,7 +469,7 @@ export default function EditorApp() {
             </div>
           )}
           {/* Sequence tabs are written as Mermaid code, so the code takes the palette's place. */}
-          {sequenceTab ? (
+          {presenting ? null : sequenceTab ? (
             <SequenceCode
               onCollapse={() => togglePanel("palette")}
               className={`${drawer === "palette" ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-80 max-w-[85%] shadow-xl lg:relative lg:z-auto ${hidden.palette ? "lg:hidden" : "lg:flex"} lg:max-w-[calc(100%-320px)] lg:shrink-0 lg:shadow-none`}
@@ -401,8 +483,9 @@ export default function EditorApp() {
           )}
           <div className={`relative min-w-0 flex-1 overflow-hidden ${readOnly ? "bb-readonly" : ""}`}>
             {sequenceTab ? <SequenceCanvas /> : <Canvas />}
+            {presenting && <PresentBar />}
             {/* On a sequence tab these sit below its toolbar. */}
-            <div className={`absolute left-3 z-10 flex gap-2 lg:hidden ${sequenceTab && !readOnly ? "top-14" : "top-3"}`}>
+            <div className={`absolute left-3 z-10 flex gap-2 lg:hidden ${presenting ? "!hidden" : ""} ${sequenceTab && !readOnly ? "top-14" : "top-3"}`}>
               {sequenceTab && (
                 // The code panel, which reads in View too.
                 <button
@@ -441,7 +524,7 @@ export default function EditorApp() {
               )}
             </div>
             {/* A sequence tab is edited in its code, on the sheet or in the details panel; View has no panel there. */}
-            {!(sequenceTab && readOnly) && (
+            {!(sequenceTab && readOnly) && !presenting && (
               <div className={`absolute right-3 z-10 flex gap-2 lg:hidden ${sequenceTab ? "top-14" : "top-3"}`}>
                 {readOnly ? (
                   <button type="button" aria-expanded={legendOpen} className={CANVAS_BUTTON} onClick={() => setLegendOpen((open) => !open)}>
@@ -462,9 +545,9 @@ export default function EditorApp() {
                 )}
               </div>
             )}
-            {readOnly && <ViewSheet legendOpen={legendOpen} onCloseLegend={() => setLegendOpen(false)} />}
+            {readOnly && !presenting && <ViewSheet legendOpen={legendOpen} onCloseLegend={() => setLegendOpen(false)} />}
           </div>
-          {!(sequenceTab && readOnly) && (
+          {!(sequenceTab && readOnly) && !presenting && (
             <aside
               className={`${drawer === "properties" ? "flex" : "hidden"} absolute inset-y-0 right-0 z-30 w-80 max-w-[85%] flex-col overflow-y-auto border-l border-zinc-200 bg-white pr-safe shadow-xl lg:static lg:z-auto ${hidden.properties ? "lg:hidden" : "lg:flex"} lg:w-72 lg:shrink-0 lg:shadow-none dark:border-zinc-800 dark:bg-zinc-950`}
             >
@@ -474,7 +557,7 @@ export default function EditorApp() {
               <LegendPanel />
             </aside>
           )}
-          {!(sequenceTab && readOnly) && hidden.properties && (
+          {!(sequenceTab && readOnly) && hidden.properties && !presenting && (
             <div className={`${RAIL} border-l border-zinc-200 dark:border-zinc-800`}>
               <PanelToggle side="right" expanded={false} label="details and legend" onClick={() => togglePanel("properties")} />
             </div>
@@ -482,7 +565,7 @@ export default function EditorApp() {
         </main>
       </div>
       {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
-      {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} />}
+      {searchOpen && <SearchDialog replacing={searchOpen === "replace"} canReplace={!readOnly} onClose={() => setSearchOpen(false)} />}
       <DeleteContainerDialog />
       </ReadOnlyContext.Provider>
     </ReactFlowProvider>

@@ -588,3 +588,46 @@ export function nudgeNodes(nodes: DiagramNode[], ids: string[], dx: number, dy: 
   for (const parentId of touchedParents) next = growContainerToFit(next, parentId);
   return next;
 }
+
+/** Bring to front or send to back, as Visio's Arrange group does. */
+export type StackOp = "front" | "back";
+
+const zOf = (node: DiagramNode) => node.zIndex ?? 0;
+
+/**
+ * Puts the given boxes in front of, or behind, the others, keeping their order among themselves. A box is always
+ * drawn above the container it's in (React Flow lifts a child over its parent), so:
+ * - **front** lifts them above every box on the canvas, which also brings a component in front of other containers'
+ *   contents that overlap it;
+ * - **back** puts them behind the other boxes beside them (in the same container, or on the canvas), which is as far
+ *   back as a box inside a container can go.
+ * Returns `nodes` itself when nothing would change (they're already in front or behind), so no undo step is made.
+ */
+export function restackNodes(nodes: DiagramNode[], ids: string[], op: StackOp): DiagramNode[] {
+  const chosen = new Set(ids);
+  const moving = nodes.filter((node) => chosen.has(node.id));
+  if (!moving.length) return nodes;
+  const order = new Map(nodes.map((node, index) => [node.id, index]));
+  // Their order among themselves: by stacking, then by where they're drawn (later is on top when equal).
+  const ranked = [...moving].sort((a, b) => zOf(a) - zOf(b) || order.get(a.id)! - order.get(b.id)!);
+  const next = new Map<string, number>();
+
+  if (op === "front") {
+    const others = nodes.filter((node) => !chosen.has(node.id));
+    const top = others.length ? Math.max(...others.map(zOf)) : 0;
+    if (ranked.every((node) => zOf(node) > top)) return nodes;
+    ranked.forEach((node, index) => next.set(node.id, top + 1 + index));
+  } else {
+    // Each container's boxes (and the canvas's) are sent back among themselves.
+    const byParent = new Map<string | undefined, DiagramNode[]>();
+    for (const node of ranked) byParent.set(node.parentId, [...(byParent.get(node.parentId) ?? []), node]);
+    for (const [parentId, group] of byParent) {
+      const siblings = nodes.filter((node) => node.parentId === parentId && !chosen.has(node.id));
+      const bottom = siblings.length ? Math.min(...siblings.map(zOf)) : 0;
+      if (group.every((node) => zOf(node) < bottom)) continue;
+      group.forEach((node, index) => next.set(node.id, bottom - group.length + index));
+    }
+    if (!next.size) return nodes;
+  }
+  return nodes.map((node) => (next.has(node.id) ? { ...node, zIndex: next.get(node.id) } : node));
+}

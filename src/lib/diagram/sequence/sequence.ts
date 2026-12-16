@@ -538,7 +538,9 @@ export function syncLinkedParticipants<T extends Pick<Diagram, "sections">>(diag
         delete unlinked.component;
         return unlinked;
       }
-      const { label, colorKey } = component.data;
+      const { colorKey } = component.data;
+      // A component's name can take several lines; a participant's is one (Mermaid writes it on one).
+      const label = component.data.label.replace(/\s*\n\s*/g, " ");
       if (participant.label === label && participant.colorKey === colorKey) return participant;
       touched = true;
       const next = { ...participant, label };
@@ -584,7 +586,7 @@ export function findLinkable(
 /** A participant standing for a component, named and coloured after it. */
 export function participantFor(sectionId: string, component: DiagramNode): SequenceParticipant {
   return {
-    ...newParticipant(component.data.label, "participant", component.data.colorKey),
+    ...newParticipant(component.data.label.replace(/\s*\n\s*/g, " "), "participant", component.data.colorKey),
     component: { sectionId, id: component.id },
   };
 }

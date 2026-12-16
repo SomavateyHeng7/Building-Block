@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Background,
-  Controls,
   MiniMap,
   ConnectionMode,
   ReactFlow,
@@ -14,10 +13,11 @@ import {
   useNodesInitialized,
   useReactFlow,
   useStore,
+  useStoreApi,
   type Connection,
-  type Edge,
   type EdgeChange,
   type OnBeforeDelete,
+  type OnConnectEnd,
   type NodeChange,
   type NodeDimensionChange,
   type NodePositionChange,
@@ -26,7 +26,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useTheme } from "next-themes";
 import { useMounted } from "@/components/app/theme-toggle";
-import { getActiveSection, useDiagramStore, type NodesChangeOptions } from "@/lib/diagram/store";
+import { getActiveSection, selectedEdgeIdsOf, useDiagramStore, type NodesChangeOptions } from "@/lib/diagram/store";
 import { fromFlowNodes, historyKey, toFlowEdges, toFlowNodes, type FlowNode } from "@/lib/diagram/layout/flowAdapter";
 import {
   MIN_NODE_SIZE,
@@ -46,8 +46,16 @@ import TextNode from "./nodes/TextNode";
 import { shapeInfo } from "@/lib/diagram/shapes";
 import PixelGuides, { useGuides } from "./PixelGuides";
 import ConnectionEdge from "./edges/ConnectionEdge";
+import ConnectionPreview from "./edges/ConnectionPreview";
+import { connectionThrough, setSpliceDrag, useSplice } from "./edges/splice";
 import { addL1ContextAndShow, useCanvasFocus } from "./canvasFocus";
 import { startEditingEdge } from "./edges/edgeEditing";
+import EdgeMenu, { closeEdgeMenu, openEdgeMenu } from "./edges/EdgeMenu";
+import CanvasMenu, { closeCanvasMenu, openCanvasMenu } from "./CanvasMenu";
+import { MAX_ZOOM, MIN_ZOOM, ZoomBar, ZoomKeys } from "./ZoomControls";
+
+const MULTI_SELECT_KEYS = ["Shift", "Meta", "Control"];
+import GrabHoles from "./edges/GrabHoles";
 import { l1Neighbours } from "@/lib/diagram/features/levelTools";
 import { requestDelete } from "../shared/deletePrompt";
 import { useCompareView } from "../shared/compareView";
@@ -55,7 +63,10 @@ import { useRenderEverything } from "../shared/exportRendering";
 import { Icon } from "../shared/Icon";
 import { PALETTE_DATA_FORMAT, type PaletteDragPayload } from "../Sidebar";
 import { useReadOnly } from "../shared/viewMode";
-import type { BlockColorKey, ConnectionSide, ContainerNodeData, DiagramNode } from "@/lib/diagram/types";
+import { usePresentation } from "../shared/presentation";
+import { useShiftHeld, useTrackShift } from "../shared/shiftKey";
+import { NEW_LINE_SIZE } from "@/lib/diagram/freeLine";
+import type { BlockColorKey, ConnectionSide, ContainerNodeData, DiagramNode, Position } from "@/lib/diagram/types";
 
 function subscribeWide(callback: () => void) {
   const query = window.matchMedia("(min-width: 768px)");
@@ -216,6 +227,23 @@ const edgeTypes = { connection: ConnectionEdge };
  * Decides how a batch of React Flow changes is recorded in undo history.
  * Returns null when the batch is only selection or size measurement — not an edit.
  */
+/** The axis a Shift-drag keeps to: the one it has moved further along, measured on the first dragged box. */
+function straightAxis(dragged: NodePositionChange[], start: Map<string, Position>): "x" | "y" | null {
+  const first = dragged.find((change) => start.has(change.id));
+  if (!first?.position) return null;
+  const from = start.get(first.id)!;
+  return Math.abs(first.position.x - from.x) >= Math.abs(first.position.y - from.y) ? "x" : "y";
+}
+
+/** Holds every dragged box to where it started across `axis`'s other direction. */
+function lockAxis(dragged: NodePositionChange[], start: Map<string, Position>, axis: "x" | "y") {
+  const other = axis === "x" ? "y" : "x";
+  for (const change of dragged) {
+    const from = start.get(change.id);
+    if (from && change.position) change.position = { ...change.position, [other]: from[other] };
+  }
+}
+
 function historyOptionsFor(changes: NodeChange[]): NodesChangeOptions | null {
   const resized = changes.filter((change) => change.type === "dimensions" && change.resizing !== undefined);
   if (resized.length) {
@@ -244,39 +272,48 @@ function InitialView() {
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
   const { getNodes, setViewport } = useReactFlow();
+  const presenting = usePresentation((state) => state.presenting);
   const done = useRef(false);
   useEffect(() => {
-    if (done.current || !initialized || !width || !height) return;
+    if (!initialized || !width || !height) return;
+    // Presenting, the whole tab is always shown, and again whenever the screen changes size (going full screen).
+    if (done.current && !presenting) return;
     const nodes = getNodes();
     if (!nodes.length) return;
     done.current = true;
     const bounds = getNodesBounds(nodes);
-    const fit = getViewportForBounds(bounds, width, height, 0.2, 1.25, 0.1);
-    if (fit.zoom >= READABLE_ZOOM) {
+    const fit = getViewportForBounds(bounds, width, height, 0.2, presenting ? 2 : 1.25, presenting ? 0.06 : 0.1);
+    if (fit.zoom >= READABLE_ZOOM || presenting) {
       void setViewport(fit);
       return;
     }
     const margin = 40;
     void setViewport({ x: margin - bounds.x * READABLE_ZOOM, y: margin - bounds.y * READABLE_ZOOM, zoom: READABLE_ZOOM });
-  }, [initialized, width, height, getNodes, setViewport]);
+  }, [initialized, width, height, getNodes, setViewport, presenting]);
   return null;
 }
 
 export default function Canvas() {
+  useTrackShift();
+  const shiftDown = useShiftHeld((state) => state.held);
   const diagram = useDiagramStore((state) => state.diagram);
+  const presenting = usePresentation((state) => state.presenting);
   const selectedNodeIds = useDiagramStore((state) => state.selectedNodeIds);
   const setActiveSectionNodes = useDiagramStore((state) => state.setActiveSectionNodes);
   const openDetail = useDiagramStore((state) => state.openDetail);
   const setSelection = useDiagramStore((state) => state.setSelection);
-  const selectedEdgeId = useDiagramStore((state) => state.selectedEdgeId);
+  // Every selected connection, as a string so the list only changes when the selection does.
+  const selectedEdgeKey = useDiagramStore((state) => selectedEdgeIdsOf(state).join(" "));
+  const toggleSelectedEdge = useDiagramStore((state) => state.toggleSelectedEdge);
   const setSelectedEdge = useDiagramStore((state) => state.setSelectedEdge);
   const addConnection = useDiagramStore((state) => state.addConnection);
+  const addConnectedBlock = useDiagramStore((state) => state.addConnectedBlock);
+  const spliceConnection = useDiagramStore((state) => state.spliceConnection);
   const deleteConnections = useDiagramStore((state) => state.deleteConnections);
-  const reconnectConnection = useDiagramStore((state) => state.reconnectConnection);
   const addContainer = useDiagramStore((state) => state.addContainer);
   const addBlock = useDiagramStore((state) => state.addBlock);
   const addText = useDiagramStore((state) => state.addText);
-  const { screenToFlowPosition, fitView, getNode, getZoom } = useReactFlow();
+  const { screenToFlowPosition, fitView, getNode, getInternalNode, getZoom } = useReactFlow();
   const showGuides = useGuides((state) => state.show);
   const clearGuides = useGuides((state) => state.clear);
   const hoverNode = useGuides((state) => state.hover);
@@ -286,9 +323,11 @@ export default function Canvas() {
   const resizeStart = useRef<ResizeStart | null>(null);
   // Alt while dragging moves freely, without snapping to other boxes.
   const altHeld = useRef(false);
+  const shiftHeld = useRef(false);
   useEffect(() => {
     const update = (event: KeyboardEvent | PointerEvent) => {
       altHeld.current = event.altKey;
+      shiftHeld.current = event.shiftKey;
     };
     window.addEventListener("keydown", update);
     window.addEventListener("keyup", update);
@@ -347,13 +386,13 @@ export default function Canvas() {
     () =>
       toFlowEdges(
         section.edges ?? [],
-        selectedEdgeId,
+        new Set(selectedEdgeKey ? selectedEdgeKey.split(" ") : []),
         colorMode === "dark",
         marks,
         diagram.numberConnections === true,
         new Map(section.nodes.map((node) => [node.id, node.data.label])),
       ),
-    [section.edges, section.nodes, selectedEdgeId, colorMode, marks, diagram.numberConnections],
+    [section.edges, section.nodes, selectedEdgeKey, colorMode, marks, diagram.numberConnections],
   );
 
   // Zoom to something found by search or picked in Compare. Going to another view remounts the canvas, so
@@ -393,15 +432,65 @@ export default function Canvas() {
     [addConnection],
   );
 
+  // Let go away from any dot, as with the quick-add arrows: over a component, it connects to it (on the sides that
+  // face each other); over a container or empty canvas, a new connected component is put there.
+  const handleConnectEnd: OnConnectEnd = useCallback(
+    (event, state) => {
+      if (state.isValid || state.toHandle || !state.fromNode || !state.fromHandle?.id) return;
+      const point = "changedTouches" in event ? event.changedTouches[0] : event;
+      if (!point) return;
+      const source = state.fromNode.id;
+      const under = document.elementsFromPoint(point.clientX, point.clientY);
+      const targetId = under
+        .map((element) => element.closest<HTMLElement>(".react-flow__node"))
+        .find((element) => element && element.dataset.id !== source)?.dataset.id;
+      const target = targetId ? getNode(targetId) : undefined;
+      if (target?.type === "text" || getNode(source)?.type === "text") return;
+      if (target?.type === "block") {
+        addConnection({ source, target: target.id });
+        return;
+      }
+      if (target || under.some((element) => element.closest(".react-flow__pane"))) {
+        addConnectedBlock(source, state.fromHandle.id as ConnectionSide, undefined, screenToFlowPosition({ x: point.clientX, y: point.clientY }));
+      }
+    },
+    [addConnection, addConnectedBlock, getNode, screenToFlowPosition],
+  );
+
+  // The click that ends a resize isn't a click on the box: with Shift held (keeping its proportions) React Flow would
+  // read it as Shift-click and take the box out of the selection.
+  useEffect(() => {
+    const swallow = (event: MouseEvent) => {
+      if ((event.target as Element | null)?.closest?.(".react-flow__resize-control")) event.stopPropagation();
+    };
+    window.addEventListener("click", swallow, true);
+    return () => window.removeEventListener("click", swallow, true);
+  }, []);
+
+  // Whether the click being handled was with Shift, Cmd or Ctrl: such a click adds a line to the selected ones, or
+  // takes it out (`onEdgeClick`), rather than selecting just it. Noted before React Flow handles the click.
+  const addingToSelection = useRef(false);
+  const flowStore = useStoreApi();
+  useEffect(() => {
+    const note = (event: MouseEvent) => {
+      addingToSelection.current = event.shiftKey || event.metaKey || event.ctrlKey;
+    };
+    window.addEventListener("click", note, true);
+    return () => window.removeEventListener("click", note, true);
+  }, []);
+
   // Connections live in the store; React Flow reports clicks and the Delete key here.
   const handleEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
       const removed = changes.flatMap((change) => (change.type === "remove" ? [change.id] : []));
       if (removed.length) deleteConnections(removed);
+      if (addingToSelection.current) return;
+      // A selection box also selects the lines between the boxes in it; picking one of those would clear the boxes.
+      if (flowStore.getState().userSelectionRect) return;
       const picked = changes.find((change) => change.type === "select" && change.selected);
       if (picked && picked.type === "select") setSelectedEdge(picked.id);
     },
-    [deleteConnections, setSelectedEdge],
+    [deleteConnections, setSelectedEdge, flowStore],
   );
 
   // Delete goes through the store, which prunes connections and records a single undo step. A container
@@ -426,23 +515,14 @@ export default function Canvas() {
     [selectedNodeIds, section.nodes],
   );
 
-  // Dragging an end of a selected connection onto another box or side moves that end.
-  const handleReconnect = useCallback(
-    (edge: Edge, connection: Connection) => {
-      reconnectConnection(edge.id, {
-        source: connection.source,
-        target: connection.target,
-        sourceSide: (connection.sourceHandle as ConnectionSide | null) ?? undefined,
-        targetSide: (connection.targetHandle as ConnectionSide | null) ?? undefined,
-      });
-    },
-    [reconnectConnection],
-  );
-
   const handlePaneClick = useCallback(() => {
     setSelection([]);
     setSelectedEdge(null);
   }, [setSelection, setSelectedEdge]);
+
+  // Where the dragged boxes started (for Shift's straight moves), and the view before a Ctrl/⌘+drag that copies.
+  const dragStart = useRef<Map<string, Position>>(new Map());
+  const copyDrag = useRef<DiagramNode[] | null>(null);
 
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
@@ -466,7 +546,11 @@ export default function Canvas() {
         (change): change is NodePositionChange => change.type === "position" && !!change.dragging && !!change.position,
       );
       if (dragged.length) {
+        // Shift keeps the move straight, across or up and down, whichever it has gone further (as in Visio).
+        const lock = shiftHeld.current ? straightAxis(dragged, dragStart.current) : null;
+        if (lock) lockAxis(dragged, dragStart.current, lock);
         const guides = snapDrag(dragged, section.nodes, getZoom(), altHeld.current);
+        if (lock) lockAxis(dragged, dragStart.current, lock);
         if (guides) showGuides(guides);
       }
       // While resizing, sizes go to whole pixels, snap to other boxes (Alt to resize freely) and are measured.
@@ -487,7 +571,8 @@ export default function Canvas() {
         if (node) {
           if (resizeStart.current?.id !== node.id) resizeStart.current = { id: node.id, position: node.position, size: node.size };
           setResizing(true);
-          const guides = snapResizeChanges(changes, resizing[0], node, resizeStart.current, section.nodes, getZoom(), altHeld.current);
+          // Shift keeps the proportions (the handles do that): snapping to other boxes would break them.
+          const guides = snapResizeChanges(changes, resizing[0], node, resizeStart.current, section.nodes, getZoom(), altHeld.current || shiftHeld.current);
           showGuides(guides);
         }
       } else if (changes.some((change) => change.type === "dimensions" && change.resizing === false)) {
@@ -510,19 +595,68 @@ export default function Canvas() {
   );
 
   // Dropping decides which container each dragged component is in: into one, out of one, or across.
+  // A component on its own, with no connections yet, can be dropped on a line to go in the middle of it. Only
+  // those: one already wired in is being rearranged, and splitting a line under it would surprise.
+  const handleNodeDragStart: OnNodeDrag = useCallback(
+    (event, node, dragged) => {
+      dragStart.current = new Map(dragged.map((moved) => [moved.id, { ...moved.position }]));
+      // Ctrl+drag (⌘ on a Mac) leaves a copy where it's dropped, as in Visio; the boxes as they were are kept.
+      const copying = !readOnly && (event.ctrlKey || event.metaKey);
+      copyDrag.current = copying ? section.nodes : null;
+      document.body.classList.toggle("bb-drag-copy", copying);
+      const free =
+        !copying && dragged.length === 1 && node.type === "block" && !(section.edges ?? []).some((edge) => edge.source === node.id || edge.target === node.id);
+      setSpliceDrag(free ? node.id : null);
+    },
+    [section.edges, section.nodes, readOnly],
+  );
+
+  const handleNodeDrag: OnNodeDrag = useCallback(
+    (_event, node) => {
+      if (useSplice.getState().dragging !== node.id) return;
+      const internal = getInternalNode(node.id);
+      if (!internal) return;
+      const box = {
+        ...internal.internals.positionAbsolute,
+        width: internal.measured.width ?? node.width ?? 0,
+        height: internal.measured.height ?? node.height ?? 0,
+      };
+      setSpliceDrag(node.id, connectionThrough(box, node.id, section.edges ?? []));
+    },
+    [getInternalNode, section.edges],
+  );
+
   const handleNodeDragStop: OnNodeDrag = useCallback(
-    (_event, _node, dragged) => {
+    (_event, node, dragged) => {
       clearGuides();
+      const { dragging, edgeId } = useSplice.getState();
+      setSpliceDrag(null);
+      const before = copyDrag.current;
+      const start = dragStart.current;
+      copyDrag.current = null;
+      dragStart.current = new Map();
+      document.body.classList.remove("bb-drag-copy");
+      const key = historyKey("move", dragged.map((moved) => moved.id));
+      if (before) {
+        const movedAtAll = dragged.some((moved) => {
+          const from = start.get(moved.id);
+          return !from || from.x !== Math.round(moved.position.x) || from.y !== Math.round(moved.position.y);
+        });
+        if (movedAtAll) useDiagramStore.getState().dragCopy(before, dragged.map((moved) => moved.id), { coalesceKey: key });
+        return;
+      }
       const current = fromFlowNodes(flowNodes, section.nodes);
+      // Where the boxes are in the diagram, not React Flow's own drag positions: those leave out snapping and a
+      // Shift-drag's straight line.
       const nodes = dropIntoContainers(
         current,
-        dragged.map((node) => ({ id: node.id, position: node.position })),
+        dragged.map((node) => ({ id: node.id, position: current.find((placed) => placed.id === node.id)?.position ?? node.position })),
       );
-      if (nodes.every((node, index) => node === current[index])) return;
-      // Same key as the drag itself, so the move and the re-parent undo together.
-      setActiveSectionNodes(nodes, { coalesceKey: historyKey("move", dragged.map((node) => node.id)) });
+      // Same key as the drag itself, so the move, the re-parent and the split undo together.
+      if (!nodes.every((moved, index) => moved === current[index])) setActiveSectionNodes(nodes, { coalesceKey: key });
+      if (dragging === node.id && edgeId) spliceConnection(edgeId, node.id, { coalesceKey: key });
     },
-    [flowNodes, section.nodes, setActiveSectionNodes, clearGuides],
+    [flowNodes, section.nodes, setActiveSectionNodes, clearGuides, spliceConnection],
   );
 
   const handleDragOver = useCallback((event: React.DragEvent) => {
@@ -547,7 +681,11 @@ export default function Canvas() {
             ? shapeInfo(payload.shape).size
             : payload.kind === "text"
               ? { width: 160, height: 32 }
-              : { width: 140, height: 56 };
+              : payload.kind === "legend"
+                ? { width: 200, height: 60 }
+                : payload.kind === "line"
+                  ? NEW_LINE_SIZE
+                  : { width: 140, height: 56 };
 
       const target = containerAt(section.nodes, point);
       const insets = target ? containerInsets(target.node.data as ContainerNodeData) : null;
@@ -563,11 +701,25 @@ export default function Canvas() {
         addContainer(position, target?.node.id ?? null);
         return;
       }
+      if (payload.kind === "legend") {
+        useDiagramStore.getState().addLegendBox(position, target?.node.id ?? null);
+        return;
+      }
+      if (payload.kind === "line") {
+        useDiagramStore.getState().addFreeLine(position, target?.node.id ?? null);
+        return;
+      }
       if (payload.kind === "text") addText(position, undefined, target?.node.id ?? null);
       else if (payload.kind === "shape") addBlock(position, target?.node.id ?? null, undefined, payload.shape);
       else addBlock(position, target?.node.id ?? null, payload.colorKey as BlockColorKey);
+      // Dropped on a line, the new component goes in the middle of it.
+      if (payload.kind === "text") return;
+      const added = useDiagramStore.getState().selectedNodeIds[0];
+      const box = { x: point.x - size.width / 2, y: point.y - size.height / 2, ...size };
+      const through = added ? connectionThrough(box, added, section.edges ?? []) : null;
+      if (through) spliceConnection(through, added);
     },
-    [addBlock, addContainer, addText, section.nodes, readOnly, screenToFlowPosition],
+    [addBlock, addContainer, addText, section.nodes, section.edges, readOnly, screenToFlowPosition, spliceConnection],
   );
 
   return (
@@ -579,6 +731,9 @@ export default function Canvas() {
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       connectionMode={ConnectionMode.Loose}
+      connectionLineComponent={ConnectionPreview}
+      // The line catches a dot from a little way off, so it doesn't have to be aimed at a 10 px target.
+      connectionRadius={36}
       isValidConnection={(connection) =>
         connection.source !== connection.target &&
         getNode(connection.source)?.type !== "text" &&
@@ -611,6 +766,48 @@ export default function Canvas() {
       }}
       onNodeMouseEnter={(_event, node) => hoverNode(node.id)}
       onNodeMouseLeave={() => hoverNode(null)}
+      // Right-click (or the context-menu key on a focused line) opens the line's menu, as in Visio.
+      onEdgeClick={(event, edge) => {
+        if (event.shiftKey || event.metaKey || event.ctrlKey) toggleSelectedEdge(edge.id);
+      }}
+      // Right-click a box (or several selected), or the empty canvas, for their menu, as in Visio.
+      onNodeContextMenu={(event, node) => {
+        if (readOnly) return;
+        event.preventDefault();
+        closeEdgeMenu();
+        // On a box that's already selected the selection stays (the menu acts on all of it); otherwise it's selected.
+        if (!useDiagramStore.getState().selectedNodeIds.includes(node.id)) setSelection([node.id]);
+        // From the keyboard (the context-menu key, Shift+F10) there's no pointer: the menu opens by the box instead.
+        const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+        const box = (event.currentTarget as Element).getBoundingClientRect();
+        const point = fromKeyboard ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: event.clientX, y: event.clientY };
+        openCanvasMenu("node", point.x, point.y, screenToFlowPosition(point), section.id);
+      }}
+      onSelectionContextMenu={(event) => {
+        if (readOnly) return;
+        event.preventDefault();
+        closeEdgeMenu();
+        openCanvasMenu("node", event.clientX, event.clientY, screenToFlowPosition({ x: event.clientX, y: event.clientY }), section.id);
+      }}
+      onPaneContextMenu={(event) => {
+        if (readOnly) return;
+        event.preventDefault();
+        closeEdgeMenu();
+        openCanvasMenu("pane", event.clientX, event.clientY, screenToFlowPosition({ x: event.clientX, y: event.clientY }), section.id);
+      }}
+      onEdgeContextMenu={(event, edge) => {
+        if (readOnly) return;
+        event.preventDefault();
+        closeCanvasMenu();
+        // On one of several selected lines, they stay selected (its Delete removes them all).
+        const store = useDiagramStore.getState();
+        if (selectedEdgeIdsOf(store).includes(edge.id)) useDiagramStore.setState({ selectedEdgeId: edge.id });
+        else setSelectedEdge(edge.id);
+        // From the keyboard there's no pointer: the menu opens by the line instead.
+        const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+        const box = (event.currentTarget as Element).getBoundingClientRect();
+        openEdgeMenu(edge.id, fromKeyboard ? box.left + box.width / 2 : event.clientX, fromKeyboard ? box.top + box.height / 2 : event.clientY);
+      }}
       onEdgeDoubleClick={(event, edge) => {
         if (readOnly) return;
         event.stopPropagation();
@@ -618,29 +815,47 @@ export default function Canvas() {
         startEditingEdge(edge.id);
       }}
       onConnect={handleConnect}
-      onReconnect={handleReconnect}
+      onConnectEnd={handleConnectEnd}
       onEdgesChange={handleEdgesChange}
       onBeforeDelete={handleBeforeDelete}
       onPaneClick={handlePaneClick}
       colorMode={colorMode}
       onNodesChange={handleNodesChange}
+      onNodeDragStart={handleNodeDragStart}
+      onNodeDrag={handleNodeDrag}
       onNodeDragStop={handleNodeDragStop}
       deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
       nodesDraggable={!readOnly}
       nodesConnectable={!readOnly}
-      edgesReconnectable={!readOnly}
+      // A selected line's ends are moved with its own handles (`ConnectionEdge`): they work with touch, stay the same
+      // size at any zoom, and sit on lines drawn side by side.
+      edgesReconnectable={false}
       selectionMode={SelectionMode.Partial}
+      // Shift-drag on empty canvas draws a selection box, as before, but no longer takes presses on boxes and
+      // handles: React Flow's selection key starts a box wherever it's pressed, so Shift couldn't start a drag (to
+      // keep it straight) or a resize (to keep proportions). With Shift held, dragging the canvas selects instead of
+      // panning, and only from the canvas itself.
+      selectionKeyCode={null}
+      selectionOnDrag={shiftDown}
+      panOnDrag={!shiftDown}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
-      minZoom={0.2}
-      maxZoom={2}
+      minZoom={MIN_ZOOM}
+      maxZoom={MAX_ZOOM}
+      // Boxes keep their place in front or behind when selected, as in Visio, so Bring to front and Send to back
+      // show at once instead of after the selection is cleared.
+      elevateNodesOnSelect={false}
+      // Shift-click adds a box to the selection or takes it out, as it does a line (and as the panel says), besides
+      // React Flow's Cmd (Mac) or Ctrl. Shift-dragging on the canvas still draws a selection box.
+      multiSelectionKeyCode={MULTI_SELECT_KEYS}
       onlyRenderVisibleElements={!renderEverything}
     >
       <InitialView />
       <Background gap={16} />
       <PixelGuides />
-      <Controls />
-      {wide && <MiniMap pannable zoomable />}
+      {!presenting && <ZoomBar />}
+      <ZoomKeys />
+      {wide && !presenting && <MiniMap pannable zoomable />}
       {section.nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
           <div className="pointer-events-auto flex max-w-sm flex-col items-center gap-3 rounded-xl border border-zinc-200 bg-white/90 p-6 text-center text-sm text-zinc-600 shadow-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/90 dark:text-zinc-400">
@@ -709,6 +924,9 @@ export default function Canvas() {
           </div>
         </div>
       )}
+      <EdgeMenu />
+      <CanvasMenu view={section.id} />
+      <GrabHoles />
     </ReactFlow>
   );
 }

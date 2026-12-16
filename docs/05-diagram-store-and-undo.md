@@ -6,7 +6,8 @@
 | --- | --- |
 | `diagram` | The open diagram. **Immutable:** every change creates a new object. |
 | `selectedNodeIds` | Selected containers/components in the view on screen. |
-| `selectedEdgeId` | A selected connection. Never set together with selected nodes. |
+| `selectedEdgeId` | The selected connection (the last one picked, shown in the panel). Never set together with selected nodes. |
+| `selectedEdgeIds` | Connections picked with Shift, Cmd or Ctrl as well; only counts while it holds `selectedEdgeId`. Read every selected connection with `selectedEdgeIdsOf`. |
 | `past`, `future` | Undo and redo stacks of whole earlier diagrams. |
 
 …and every action that changes them. Components read with selectors
@@ -66,17 +67,23 @@ Both call `touch()`, which sets `updatedAt`.
 
 ```ts
 function commit(state, diagram, coalesceKey?) {
-  const coalesce = coalesceKey !== undefined && coalesceKey === lastCommit.key && now - lastCommit.at < COALESCE_MS;
-  lastCommit = { key: coalesceKey ?? null, at: now };
+  const pressed = pointer.down || now - pointer.releasedAt < RELEASE_MS;
+  const coalesce = coalesceKey !== undefined && coalesceKey === lastCommit.key && pointer.press === lastCommit.press
+    && (pressed || now - lastCommit.at < COALESCE_MS);
+  lastCommit = { key: coalesceKey ?? null, at: now, press: pointer.press };
   return { diagram, past: coalesce ? state.past : [...state.past, state.diagram].slice(-HISTORY_LIMIT), future: [] };
 }
 ```
 
 - Every edit action returns `commit(state, newDiagram, key?)`: the old diagram is pushed onto `past`, and `future`
   is cleared (a new edit after undo discards the redo branch, as in every editor).
-- **Coalescing:** edits with the same `coalesceKey` within `COALESCE_MS = 800` ms collapse into **one undo step**.
-  The step keeps the diagram from *before* the burst, so a whole drag, a typed word or a colour-picker drag undoes
-  at once.
+- **Coalescing:** edits with the same `coalesceKey` collapse into **one undo step** while the same pointer press
+  lasts (and `RELEASE_MS = 300` ms after it's let go, for a drag's last move), or, without a press (typing), within
+  `COALESCE_MS = 800` ms of each other. A new press always starts a new step. The editor reports presses with
+  `notePointerDown`/`notePointerUp` (window listeners in `EditorApp`, capture phase). The step keeps the diagram from
+  *before* the burst, so a whole drag, a typed word or a colour-picker drag undoes at once.
+  - **Why the press, not only time:** with time alone, pausing mid-drag for a second split the drag into two undo
+    steps, and two quick drags of the same thing merged into one.
 
 | Burst | Key |
 | --- | --- |
@@ -115,7 +122,8 @@ returns to that tab, because the restored diagram carries its own `activeSection
 | `setSelection(ids)` | Selects nodes; clears the edge selection when ids are given. | No |
 | `setSelectedEdge(id)` | Selects a connection; clears node selection. | No |
 | `addConnection({source, target, sides})` | Joins two **different components** in the view. Refuses text boxes, self-links and exact duplicates (same ends and sides). Returns the new id, or `null`. Selects it. | Yes |
-| `updateConnection(id, patch)` | Edits fields; blank text becomes `undefined`. | Coalesced per field |
+| `updateConnection(id, patch, options?)` | Edits fields; blank text becomes `undefined`. `ownStep` makes it its own step; `coalesceKey` records it under that key instead (several lines dragged together share one). | Coalesced per field |
+| `toggleSelectedEdge(id)` | Adds a connection to the selected ones, or takes it out. | Not recorded |
 | `reverseConnection(id)` | Swaps source/target and their sides. | Yes |
 | `deleteConnections(ids)` | Removes connections. No-op (and no step) if none exist. | Yes |
 | `selectAll()` | Selects every node in the view. | No |

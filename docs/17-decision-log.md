@@ -455,3 +455,94 @@ want to reverse.
   grids that add columns as the screen widens; reading pages stay narrow.
 - **Alternatives:** full-width (lines and cards get too wide to scan); per-page widths (the old drift).
 - **Consequences:** template cards share a 16:10 preview frame so rows line up.
+
+### Lines go around components, curve by default, and take a component dropped on them
+
+- **Context:** drawing and arranging lines felt less smooth than Visio: the line drawn while dragging jumped into a
+  different shape when let go, lines had to be dropped on a 10 px dot, lines ran through boxes in the way, and
+  putting a step between two connected components meant deleting the line and drawing two.
+- **Decision:** the line drawn while dragging is the connection it becomes; letting go on a component connects to it
+  and on empty canvas adds a connected one; new connections are curved (right angles on flowcharts); a line that
+  would cross another component is routed around it (`layout/avoid.ts`); a component dropped on a line goes in the
+  middle of it. See [connections](09-connections-and-internal-designs.md#l1--connections).
+- **Alternatives:** a routing library (libavoid and the like: a large dependency for what a small grid search does);
+  routing every line (changes lines nobody touched); splitting a line under any moved component (surprises while
+  rearranging wired-in components).
+- **Superseded in part:** new connections are right-angled again, not curved (see the next entry).
+- **Consequences:** replaces the earlier "no automatic obstacle avoidance" call: only lines that already cross a
+  component change. Connections saved before keep right angles. Routes aren't saved, so a file's look still depends
+  only on components, sides, shapes and bends.
+
+### Lines move like Visio's: grab any run, right angles by default, one undo per drag
+
+- **Context:** after routing and curved lines, moving a line still felt less smooth than Visio: a line only moved
+  from small handles after it was selected, most new lines were curved and had no runs to grab, the first and last
+  runs (and so every L-shaped line) couldn't move, a run couldn't be lined up without hunting for the pixel, nothing
+  showed what a drag would take, the ends' grab spots were invisible, and pausing mid-drag split it into two undo
+  steps.
+- **Decision:** press on any run of a line and drag it, selected or not (3 px before it moves, so clicks still
+  select); the first and last runs move too, off a stub kept square to the box (`endRuns`); a dragged run snaps to
+  the line's other runs and ends, its starting place and nearby components' centres (Alt: freely); pointing at a run
+  highlights it; a selected line shows a dot at each end; a focused handle moves with the arrow keys; new
+  connections are right-angled; undo groups a drag by the pointer press. See
+  [connections](09-connections-and-internal-designs.md#l1--connections) and [undo](05-diagram-store-and-undo.md).
+- **Alternatives:** keeping curved as the default and giving curves their own control points (a second way of
+  moving lines to learn, and no right angles to line up); moving the first and last runs without a stub (the line
+  would leave the box at an angle, or the end would slide along the side); a longer undo time window (still splits a
+  slow drag, and merges two quick ones).
+- **Then:** the ends are moved with the editor's own handles instead of React Flow's (which only answer a mouse,
+  shrink with zoom and sit off lines drawn side by side); all handles keep their size on screen; captions can be
+  dragged (`labelOffset`); a line menu opens on right-click; right-angled lines hop where they cross. **Why hops
+  only on right angles:** crossings of right-angled runs are exact and cheap to find; curves rarely cross squarely,
+  and a hop on a slant reads as a kink.
+- **Consequences:** replaces "new connections are curved" in the entry above; curved stays one click away under
+  Route, and lines saved as curved stay curved. Files gain an optional `endRuns`. Any pointer press now starts a new
+  undo step, so two quick drags of the same thing are two steps.
+
+### Captions are drawn above the lines, in React Flow's label layer
+
+- **Context:** QA found a caption crossed by a line drawn later was covered by it, and clicking or double-clicking the
+  caption acted on the other line: React Flow puts every line in its own `<svg>`, in order, so a later line's stroke
+  and grab strip sit over an earlier line's caption.
+- **Decision:** draw each caption through `EdgeLabelRenderer` at its line's level (the `zIndex` React Flow gives the
+  line), marked `nodrag nopan`. Events still reach the line through React's portal, so the line's click, double-click,
+  right-click and caption drag work as before.
+- **Alternatives:** cutting caption-shaped holes in every line's stroke and grab strip with a shared clip path (the
+  caption's size is only estimated, so gaps would show); raising the line under the pointer (lines would jump in
+  front and behind as the pointer moved).
+- **Consequences:** a caption is above every line at its level, and below boxes above them, as before. Exports still
+  include it, since the label layer is inside the viewport that is pictured.
+
+### Visio's gestures: Ctrl+drag copies, Shift keeps straight, Ctrl+H replaces, Format Painter
+
+- **Context:** a gap review against Visio found gestures Visio users try first that did nothing here: Ctrl+drag to
+  copy, Shift to keep a drag straight or a resize in proportion, two-line shape names, find and replace, and copying a
+  look from one shape to others.
+- **Decision:** add them with Visio's keys where they don't clash: Ctrl/⌘+drag (`dragCopy`), Shift during a drag or
+  resize, Shift+Enter for a new line in a name (Enter still finishes, as every name field here does), Ctrl+H for
+  Replace (Ctrl on a Mac too, since ⌘+H hides the browser), and Office's Ctrl/⌘+Shift+C / V for style. Shift stops
+  being React Flow's selection key; Shift-dragging the canvas still draws a selection box (`selectionOnDrag` while
+  Shift is held).
+- **Alternatives:** Alt+drag to copy, as Figma does (Alt already means "move freely" here); Enter for a new line in a
+  name, as Visio does (every other name field finishes on Enter); a Format Painter button that stays armed (a mode
+  to get stuck in; the keys and menu items do the same).
+- **Consequences:** a Ctrl/⌘+drag can't add boxes to the selection mid-drag (Ctrl/⌘-click still does). Code
+  exports and sequence participants put a two-line name on one line.
+
+### Line ends as marks per end; free lines as a kind of text box
+
+- **Context:** Visio draws data models and UML with its line ends (crow's foot, diamonds, hollow triangles), lines
+  joined to nothing, and lines glued anywhere along a side. Lines here had one arrow look for both ends and always
+  joined boxes at a side's middle.
+- **Decision:** a connection keeps `direction` and `arrowhead` and gains `startMark` / `endMark`, used only when they
+  say something those can't (`withLineEnd` folds plain arrows back), so files and lines from before read and look the
+  same, and React Flow still draws plain arrows. Glued points are `sourceAt` / `targetAt`, a fraction of the side, so
+  they survive resizing. A free line is a text box with `line` set (as a legend box is one with `legend`): it's an
+  annotation, so it already can't be connected, isn't a component in exports, and goes in containers.
+- **Alternatives:** connections with a loose end (a point instead of a component): every consumer of `source` and
+  `target` (exports, checks, compare, sequence links, routing) would need to allow nothing there. A fourth node type
+  for lines: the same annotation rules again. Connection points stored on shapes, as Visio does: more to keep in step
+  than a fraction per end.
+- **Consequences:** a free line can't be glued to a box (draw a connection for that). Rotation is quarter turns only,
+  of the shape inside its box, so lines still join sides by name; no shortcut, since Ctrl+L / Ctrl+R are the browser's.
+

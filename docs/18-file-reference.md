@@ -79,7 +79,21 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `dialogs/SearchDialog.tsx` | Find (Ctrl/⌘+F) across tabs and internal designs |
 | `canvas/canvasFocus.ts` | `goTo`: open a view, select an item and ask the canvas to zoom to it |
 | `shared/exportRendering.ts` | `useRenderEverything`: mounts off-screen nodes while an export pictures the canvas |
-| `canvas/edges/ConnectionEdge.tsx` | A connection line: right-angled, curved or straight, with the dot that bends it and the on-line caption editor |
+| `canvas/edges/ConnectionEdge.tsx` | A connection line: right-angled, curved or straight, routed around components, with hops; grabbed anywhere to move its runs, with the bars that move them (or the dot that bends it), the end handles that move its ends, a draggable caption and the on-line caption editor |
+| `canvas/edges/componentBoxes.ts` | Components' boxes in canvas coordinates: those near a line (through a grid), and the outline the grab strips' holes are cut from |
+| `canvas/edges/GrabHoles.tsx` | The one clip path that gives every line's grab strips a hole wherever a component is |
+| `canvas/edges/handlePlacement.ts` | Where a run's handle goes: its middle, or clear of the caption |
+| `canvas/edges/EdgeMenu.tsx` | The menu a line opens on right-click: caption, route, reverse, reset, delete |
+| `canvas/CanvasMenu.tsx` | The menu a box (or the selection) and the empty canvas open on right-click: rename, clipboard, front/back, group, add here |
+| `canvas/ZoomControls.tsx` | The zoom bar (−, percentage with its menu of levels and fits, +, fit), the zoom shortcuts, and the zoom actions they share |
+| `canvas/nodes/renameRequest.ts` | Asks a box to open its name for typing (the menu's Rename, F2) |
+| `shared/presentation.ts` | Presentation mode's state: start (full screen), stop, move between tabs |
+| `PresentBar.tsx` | The bar at the bottom of a presentation: tab, back, next, Exit |
+| `shared/ContextMenu.tsx` | The shell every right-click menu uses: placing, focus, ↑ ↓ Home End, closing |
+| `canvas/edges/drawnLines.ts` | Every line as drawn (corners, or points along a curve), shared so lines can hop where they cross |
+| `canvas/edges/groupDrag.ts` | A drag of one of several selected lines, shared so the others move with it |
+| `canvas/edges/ConnectionPreview.tsx` | The line drawn while dragging out a new connection, shaped like the one it becomes |
+| `canvas/edges/splice.ts` | Dropping a component on a line: which line it would go in, while dragging |
 | `canvas/edges/edgeEditing.ts` | Which connection's caption is being typed on the canvas |
 | `canvas/Canvas.tsx` | React Flow canvas: changes → store, drops, connections, snapping drags and resizes to other boxes, 1 px nudges, the draw.io grid, empty state |
 | `canvas/PixelGuides.tsx` | Alignment guides, px gaps and the position/size readout while dragging or resizing; Alt + hover measuring (`useGuides`) |
@@ -103,6 +117,8 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `dialogs/ImportDialog.tsx` | Import from a file or pasted text; used by the start page and File menu |
 | `canvas/nodes/BlockNode.tsx` | A component on the canvas: colour, flowchart shape, handles, rename, notes marker, L2 badge, quick-add arrows (click to add, drag to connect) |
 | `canvas/nodes/TextNode.tsx` | A text box: writing in place, font size, alignment, grows to fit its text |
+| `canvas/nodes/FreeLineNode.tsx` | A free line: drawn corner to corner, end dots to drag, caption, its own line-end markers |
+| `shared/shiftKey.ts` | Whether Shift is held (for proportional resizing and Shift-drag selection) |
 | `canvas/nodes/ContainerNode.tsx` | A container: header placement, outline, resize limits, Fit/Tidy toolbar |
 
 ## `src/lib/`
@@ -114,12 +130,20 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/persistence/file.ts` | File store, open/save/autosave support, dirty tracking, downloads, file names ([files](06-files-saving-and-unsaved-changes.md)) |
 | `diagram/validate.ts` | Parsing and repairing files |
 | `diagram/factory.ts` | Ids, blank diagrams and tabs, default labels |
+| `diagram/features/customIcons.ts` | The diagram's own icons: reading them from a file, turning an upload into a small PNG, and naming any icon |
 | `diagram/features/defaultLegend.ts` | The default legend |
 | `diagram/palette.ts` | Named colours, colour names, next colour, parsing colour codes, readable text colour |
-| `diagram/shapes.ts` | The flowchart shapes: meaning, usual size, default name, SVG outline, label inset; `isFlowchart` |
+| `diagram/shapes.ts` | The flowchart and basic shapes: meaning, usual size, default name, SVG outline, label inset; `isFlowchart`, `isBasicShape` |
+| `diagram/lineEnds.ts` | Line-end marks (arrows, UML, crow's foot): the list, what each end shows, folding plain arrows back into `direction`, and each mark's SVG |
+| `diagram/freeLine.ts` | Free lines: a box from two ends and back, and keeping a line level, upright or at 45° |
+| `diagram/features/replace.ts` | Find and replace across tabs, internal designs and sequence steps |
+| `diagram/features/formatPainter.ts` | Copying a box's or line's look and pasting it onto others |
 | `diagram/layout/guides.ts` | Pixel guides: snapping moves and resizes to other boxes (including same width/height), alignment lines, gaps to neighbours, distances between two boxes |
 | `diagram/features/levelTools.ts` | L0 landscape summary, L1 connection suggestions, protocol chips, last protocol and async protocols, L2 neighbours and "Connected at L1" context |
 | `diagram/layout/layout.ts` | Nesting, insets, minimum sizes, arrange, tidy, fit, nudge, re-parenting ([layout](08-layout-and-containers.md)) |
+| `diagram/layout/avoid.ts` | Routing a line around the components in its way (grid search), and testing a path against boxes |
+| `diagram/layout/hops.ts` | Line hops: where a sideways run crosses another line's upright run, and the path with a half circle there |
+| `diagram/layout/runs.ts` | The straight runs of a right-angled line: reading its corners, which runs can move, moving them (first and last too, off a stub), snapping a dragged run |
 | `diagram/layout/flowAdapter.ts` | Our nodes/edges ↔ React Flow's; undo keys; connection captions; line geometry (`connectionPath`); change marks |
 | `diagram/features/search.ts` | Finding components, containers, connections and sequence steps across the diagram; highlighting matches |
 | `diagram/export/export.ts` | Rendering pictures, PDF, SVG, CSV rows, export titles ([export](10-export.md)) |

@@ -2,7 +2,9 @@ import { createId } from "../factory";
 import { ImportError } from "./importMermaid";
 import { containerInsets, growContainerToFit, suggestConnectionSides, tidyOverlappingContainers } from "../layout/layout";
 import { MAX_INFLATED_BYTES } from "../limits";
-import type { ConnectionSide, DiagramEdge, DiagramNode, DiagramSection, LegendEntry } from "../types";
+import type { BlockShape, ConnectionSide, DiagramEdge, DiagramNode, DiagramSection, LegendEntry, LineEndMark, ShapeRotation } from "../types";
+import { isBuiltInMark } from "../lineEnds";
+import { shapeInfo } from "../shapes";
 import { decodeEntities, findAll, parseXml, type XmlElement } from "./xml";
 
 export interface DrawioImport {
@@ -34,12 +36,74 @@ interface Cell {
   height: number;
 }
 
-/** The flowchart shape a draw.io cell stands for, if it is one. */
-function drawioShape(cell: { shape?: string; style: Map<string, string> }): "decision" | "terminal" | undefined {
-  const name = cell.shape ?? cell.style.get("shape");
-  if (name === "rhombus") return "decision";
-  if (name === "ellipse") return "terminal";
-  return undefined;
+/** draw.io's shape names for the shapes drawn here (its flowchart and basic shapes). */
+const DRAWIO_SHAPES: Record<string, BlockShape> = {
+  rhombus: "decision",
+  parallelogram: "data",
+  document: "document",
+  cylinder: "database",
+  cylinder3: "database",
+  datastore: "database",
+  process: "subprocess",
+  triangle: "triangle",
+  hexagon: "hexagon",
+  "mxgraph.basic.star": "star",
+  singleArrow: "arrow",
+  callout: "callout",
+  cloud: "cloud",
+  note: "note",
+};
+
+/** The shape a draw.io cell stands for, if it's one drawn here. */
+function drawioShape(cell: { shape?: string; style: Map<string, string>; width?: number; height?: number }): BlockShape | undefined {
+  // A `shape=` in the style wins over its first word (draw.io writes "ellipse;shape=cloud" for a cloud).
+  const name = cell.style.get("shape") ?? cell.shape;
+  if (!name) return undefined;
+  // An ellipse is a flowchart's start or end, unless it's a circle.
+  if (name === "ellipse") return cell.style.get("aspect") === "fixed" || (cell.width && cell.width === cell.height) ? "ellipse" : "terminal";
+  return DRAWIO_SHAPES[name];
+}
+
+/** draw.io's end arrows as the marks here: its arrows, diamonds, oval and ER (crow's foot) ends. */
+function drawioMark(name: string | undefined, fill: string | undefined): LineEndMark {
+  switch (name) {
+    case undefined:
+    case "none":
+    case "":
+      return "none";
+    case "open":
+    case "openThin":
+    case "openAsync":
+      return "open";
+    case "oval":
+    case "dot":
+      return "circle";
+    case "diamond":
+    case "diamondThin":
+      return fill === "0" ? "diamond-open" : "diamond";
+    case "ERone":
+      return "one";
+    case "ERmandOne":
+      return "only-one";
+    case "ERzeroToOne":
+      return "zero-one";
+    case "ERmany":
+      return "many";
+    case "ERoneToMany":
+      return "one-many";
+    case "ERzeroToMany":
+      return "zero-many";
+    default:
+      // classic, block and the rest: a filled arrow, hollow when draw.io leaves it unfilled.
+      return fill === "0" ? "hollow" : "arrow";
+  }
+}
+
+/** draw.io's `rotation` as a quarter turn of a drawn shape (a box looks the same turned). */
+function turnOf(cell: { shape?: string; style: Map<string, string>; width?: number; height?: number }): { rotation?: ShapeRotation } {
+  const shape = drawioShape(cell);
+  const degrees = ((Math.round(number(cell.style.get("rotation")) / 90) * 90) % 360 + 360) % 360;
+  return shape && shapeInfo(shape).path && (degrees === 90 || degrees === 180 || degrees === 270) ? { rotation: degrees } : {};
 }
 
 function parseStyle(style: string): { map: Map<string, string>; shape?: string } {
@@ -67,6 +131,21 @@ export function plainLabel(value: string): string {
     .replace(/ /g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * A draw.io line's colour, thickness and arrowheads. Black is draw.io's default look, so it's left to the theme's
+ * grey (black lines vanish in dark mode); a stroke of 1 is the usual weight.
+ */
+function edgeLook(style: Map<string, string>): Pick<DiagramEdge, "color" | "weight" | "arrowhead"> {
+  const color = hex(style.get("strokeColor"));
+  const width = Number(style.get("strokeWidth"));
+  const arrow = style.get("endArrow") ?? style.get("startArrow");
+  return {
+    ...(color && color !== "#000000" ? { color } : {}),
+    ...(width > 3 ? { weight: "heavy" as const } : width >= 2 ? { weight: "thick" as const } : width > 0 && width < 1 ? { weight: "thin" as const } : {}),
+    ...(arrow === "open" || arrow === "openThin" ? { arrowhead: "open" as const } : {}),
+  };
 }
 
 function hex(value: string | undefined): string | undefined {
@@ -256,11 +335,14 @@ function convertPage(
       ids.set(cell.id, id);
       const fill = cell.style.get("fillColor");
       const color = fill === "none" ? undefined : (hex(fill) ?? "#ffffff");
+      // draw.io keeps a turned shape's unturned size; turned a quarter here, the box swaps its sides about its middle.
+      const turn = turnOf(cell);
+      const sideways = turn.rotation === 90 || turn.rotation === 270;
       blocks.push({
         id,
         type: "block",
-        position: at,
-        size,
+        position: sideways ? { x: Math.round(at.x + (size.width - size.height) / 2), y: Math.round(at.y + (size.height - size.width) / 2) } : at,
+        size: sideways ? { width: size.height, height: size.width } : size,
         // Placed in its container below, once every container exists.
         parentId: containerOf(cell)?.id,
         data: {
@@ -268,8 +350,9 @@ function convertPage(
           label: cell.label || "Untitled",
           containerId: null,
           ...(color ? { colorKey: categoryFor(color) } : {}),
-          // draw.io's diamond is a decision and its oval a start or end.
+          // draw.io's diamond is a decision, its oval a start or end (a circle stays one), and its basic shapes the same.
           ...(drawioShape(cell) ? { shape: drawioShape(cell) } : {}),
+          ...turn,
           ...(cell.tooltip ? { description: cell.tooltip } : {}),
         },
       });
@@ -313,11 +396,17 @@ function convertPage(
     const hasEnd = endArrow !== "none";
     let sourceSide = side(cell.style.get("exitX"), cell.style.get("exitY"));
     let targetSide = side(cell.style.get("entryX"), cell.style.get("entryY"));
+    let startMark = drawioMark(startArrow, cell.style.get("startFill"));
+    // draw.io's default end is a classic arrow.
+    let endMark = drawioMark(endArrow ?? "classic", cell.style.get("endFill"));
     // An arrow drawn only at the start points the other way.
     if (hasStart && !hasEnd) {
       [source, target] = [target, source];
       [sourceSide, targetSide] = [targetSide, sourceSide];
+      [startMark, endMark] = [endMark, startMark];
     }
+    // Ends that aren't plain arrows (crow's foot, diamonds…) are kept as they are.
+    const marks = !isBuiltInMark(startMark) || !isBuiltInMark(endMark) ? { startMark, endMark } : {};
     const labels = [cell.label, ...cells.filter((candidate) => candidate.parent === cell.id && candidate.label).map((candidate) => candidate.label)].filter(Boolean);
     const edgeStyle = cell.style.get("edgeStyle");
     const suggested = suggestConnectionSides(nodes, source, target);
@@ -331,6 +420,8 @@ function convertPage(
       ...(hasStart && hasEnd ? { direction: "both" as const } : !hasStart && !hasEnd ? { direction: "none" as const } : {}),
       ...(cell.style.get("dashed") === "1" ? { style: "dashed" as const } : {}),
       shape: edgeStyle && STEP_STYLES.has(edgeStyle) ? "step" : cell.style.get("curved") === "1" ? "curved" : "straight",
+      ...edgeLook(cell.style),
+      ...marks,
     });
   }
 

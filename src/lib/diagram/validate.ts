@@ -1,4 +1,5 @@
 import { COMPONENT_ICON_KEYS } from "./features/componentIcons";
+import { isCustomIconKey, parseCustomIcons } from "./features/customIcons";
 import { DEFAULT_LEGEND } from "./features/defaultLegend";
 import { createBlankSection, createId } from "./factory";
 import { parentsFirst } from "./layout/layout";
@@ -9,18 +10,22 @@ import { MAX_COMMENTS, commentTargets } from "./features/comments";
 import { safeWebAddress } from "./features/webAddress";
 import { balanceSteps, syncLinkedParticipants } from "./sequence/sequence";
 import type {
+  BlockTextStyle,
   ConnectionSide,
   ContainerStyle,
   Diagram,
   DiagramEdge,
   DiagramNode,
   DiagramSection,
+  FreeLine,
   LegendEntry,
+  LineEndMark,
   NodeDetails,
   ReviewComment,
   SequenceDiagram,
   SequenceParticipant,
   SequenceStep,
+  ShapeRotation,
   TextNodeData,
 } from "./types";
 
@@ -40,7 +45,37 @@ const DEFAULT_SIZE = {
 };
 const TEXT_ALIGNS = ["left", "center", "right"] as const;
 const SEQUENCE_BLOCK_KINDS = ["loop", "alt", "opt", "par", "critical", "break"] as const;
-const BLOCK_SHAPES = ["terminal", "decision", "data", "document", "database", "subprocess"] as const;
+const BLOCK_SHAPES = [
+  "terminal",
+  "decision",
+  "data",
+  "document",
+  "database",
+  "subprocess",
+  "ellipse",
+  "triangle",
+  "hexagon",
+  "star",
+  "arrow",
+  "callout",
+  "cloud",
+  "note",
+] as const;
+const LINE_END_MARKS = [
+  "none",
+  "arrow",
+  "open",
+  "hollow",
+  "diamond",
+  "diamond-open",
+  "circle",
+  "one",
+  "only-one",
+  "zero-one",
+  "many",
+  "one-many",
+  "zero-many",
+] as const satisfies readonly LineEndMark[];
 const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 96;
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -75,7 +110,7 @@ function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+function oneOf<T extends string | number>(value: unknown, allowed: readonly T[]): T | undefined {
   return allowed.includes(value as T) ? (value as T) : undefined;
 }
 
@@ -115,6 +150,24 @@ function parseLegend(raw: unknown, fixes: string[]): LegendEntry[] {
   }
   if (dropped) fixes.push(`Skipped ${dropped} invalid legend ${dropped === 1 ? "entry" : "entries"}.`);
   return legend;
+}
+
+/** A component's text and outline look; anything unreadable is left at the usual look. */
+function parseBlockStyle(data: Raw): BlockTextStyle & { rotation?: ShapeRotation } {
+  const style: BlockTextStyle & { rotation?: ShapeRotation } = {};
+  const textColor = hexColor(data.textColor);
+  const outlineColor = hexColor(data.outlineColor);
+  const outlineStyle = oneOf(data.outlineStyle, ["solid", "dashed"] as const);
+  const fontSize = finite(data.fontSize);
+  const rotation = oneOf(data.rotation, [90, 180, 270] as const);
+  if (textColor) style.textColor = textColor;
+  if (outlineColor) style.outlineColor = outlineColor;
+  if (outlineStyle) style.outlineStyle = outlineStyle;
+  if (fontSize !== undefined) style.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(fontSize)));
+  if (data.bold === true) style.bold = true;
+  if (data.italic === true) style.italic = true;
+  if (rotation) style.rotation = rotation;
+  return style;
 }
 
 function parseContainerStyle(data: Raw): ContainerStyle {
@@ -160,7 +213,8 @@ function parseNode(
   const link = safeWebAddress(text(data.link));
   if (link) details.link = link;
   const colorKey = text(data.colorKey);
-  const icon = type === "block" ? oneOf(data.icon, COMPONENT_ICON_KEYS) : undefined;
+  // The diagram's own icons are checked once they're all read (`dropMissingIcons`).
+  const icon = type === "block" ? (oneOf(data.icon, COMPONENT_ICON_KEYS) ?? (isCustomIconKey(data.icon) ? data.icon : undefined)) : undefined;
   // "process" is the default, so it isn't kept.
   // Files saved before the shape names settled call a start/end shape "terminator".
   const shape = type === "block" ? oneOf(data.shape === "terminator" ? "terminal" : data.shape, BLOCK_SHAPES) : undefined;
@@ -207,6 +261,7 @@ function parseNode(
             ...(colorKey && legendKeys.has(colorKey) ? { colorKey } : {}),
             ...(icon ? { icon } : {}),
             ...(shape ? { shape } : {}),
+            ...parseBlockStyle(data),
           },
   };
   return { node, repaired, unknownIcon };
@@ -214,6 +269,8 @@ function parseNode(
 
 /** The most a connection can be numbered. */
 export const MAX_STEP = 9999;
+/** The most moved runs kept for one connection: a right-angled line has a handful. */
+const MAX_RUNS = 32;
 
 /** A text box keeps its text as written (line breaks too) and only a font size, alignment and weight. */
 function parseTextData(data: Record<string, unknown>, label: string): TextNodeData {
@@ -225,7 +282,24 @@ function parseTextData(data: Record<string, unknown>, label: string): TextNodeDa
     ...(fontSize !== undefined ? { fontSize: Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(fontSize))) } : {}),
     ...(align && align !== "left" ? { align } : {}),
     ...(data.bold === true ? { bold: true } : {}),
+    ...(data.legend === "used" || data.legend === "all" ? { legend: data.legend } : {}),
+    ...(isObject(data.line) ? { line: parseFreeLine(data.line) } : {}),
   };
+}
+
+function parseFreeLine(raw: Raw): FreeLine {
+  const line: FreeLine = { start: oneOf(raw.start, ["top-left", "top-right", "bottom-left", "bottom-right"] as const) ?? "top-left" };
+  const startMark = oneOf(raw.startMark, LINE_END_MARKS);
+  const endMark = oneOf(raw.endMark, LINE_END_MARKS);
+  const color = hexColor(raw.color);
+  const weight = oneOf(raw.weight, ["thin", "thick", "heavy"] as const);
+  const style = oneOf(raw.style, ["solid", "dashed"] as const);
+  if (startMark && startMark !== "none") line.startMark = startMark;
+  if (endMark && endMark !== "none") line.endMark = endMark;
+  if (color) line.color = color;
+  if (weight) line.weight = weight;
+  if (style) line.style = style;
+  return line;
 }
 
 const SIDES = ["top", "right", "bottom", "left"] as const satisfies readonly ConnectionSide[];
@@ -264,10 +338,36 @@ function parseEdges(raw: unknown, nodes: DiagramNode[], name: string, fixes: str
     if (direction) edge.direction = direction;
     if (style) edge.style = style;
     if (shape) edge.shape = shape;
+    const color = hexColor(item.color);
+    const weight = oneOf(item.weight, ["thin", "thick", "heavy"] as const);
+    const arrowhead = oneOf(item.arrowhead, ["open"] as const);
+    if (color) edge.color = color;
+    if (weight) edge.weight = weight;
+    if (arrowhead) edge.arrowhead = arrowhead;
+    const startMark = oneOf(item.startMark, LINE_END_MARKS);
+    const endMark = oneOf(item.endMark, LINE_END_MARKS);
+    if (startMark) edge.startMark = startMark;
+    if (endMark) edge.endMark = endMark;
+    for (const key of ["sourceAt", "targetAt"] as const) {
+      const at = finite(item[key]);
+      if (at !== undefined && at >= 0 && at <= 1 && at !== 0.5) edge[key] = Math.round(at * 1000) / 1000;
+    }
     const step = finite(item.step);
     if (step !== undefined && Number.isInteger(step) && step >= 1 && step <= MAX_STEP) edge.step = step;
     if (bend?.x !== undefined && bend.y !== undefined && (bend.x || bend.y)) {
       edge.bend = { x: clamp(bend.x, MAX_COORDINATE), y: clamp(bend.y, MAX_COORDINATE) };
+    }
+    if (Array.isArray(item.runs)) {
+      const runs = item.runs.slice(0, MAX_RUNS).map((value) => Math.round(clamp(finite(value) ?? 0, MAX_COORDINATE)));
+      if (runs.some((value) => value)) edge.runs = runs;
+    }
+    const labelOffset = isObject(item.labelOffset) ? { x: finite(item.labelOffset.x), y: finite(item.labelOffset.y) } : undefined;
+    if (labelOffset?.x !== undefined && labelOffset.y !== undefined && (labelOffset.x || labelOffset.y)) {
+      edge.labelOffset = { x: Math.round(clamp(labelOffset.x, MAX_COORDINATE)), y: Math.round(clamp(labelOffset.y, MAX_COORDINATE)) };
+    }
+    if (Array.isArray(item.endRuns) && item.endRuns.length === 2) {
+      const ends = item.endRuns.map((value) => Math.round(clamp(finite(value) ?? 0, MAX_COORDINATE)));
+      if (ends.some((value) => value)) edge.endRuns = [ends[0], ends[1]];
     }
     for (const key of ["label", "protocol", "description"] as const) {
       const value = text(item[key])?.trim();
@@ -579,6 +679,23 @@ function parseComments(raw: unknown, targets: Set<string>, fixes: string[]): Rev
   return comments;
 }
 
+/** Takes off components (in place) any of the diagram's own icons that aren't in `known`; returns how many. */
+function dropMissingIcons(sections: DiagramSection[], known: ReadonlySet<string>): number {
+  let dropped = 0;
+  const check = (nodes: DiagramNode[]) => {
+    for (const node of nodes) {
+      if (node.data.kind !== "block") continue;
+      if (isCustomIconKey(node.data.icon) && !known.has(node.data.icon)) {
+        delete node.data.icon;
+        dropped += 1;
+      }
+      if (node.data.detail) check(node.data.detail.nodes);
+    }
+  };
+  for (const section of sections) check(section.nodes);
+  return dropped;
+}
+
 export function parseDiagram(input: unknown): ParsedDiagram {
   if (!isObject(input)) throw new DiagramFileError("That file isn't a Building Block diagram.");
   if (typeof input.schemaVersion === "number" && input.schemaVersion > 1) {
@@ -630,6 +747,13 @@ export function parseDiagram(input: unknown): ParsedDiagram {
   if (checkpoints.length) diagram.checkpoints = checkpoints;
   const comments = parseComments(input.comments, commentTargets({ sections }), fixes);
   if (comments.length) diagram.comments = comments;
+  const icons = parseCustomIcons(input.icons);
+  if (icons.length) diagram.icons = icons;
+  if (Array.isArray(input.icons) && icons.length < input.icons.length) {
+    fixes.push(`Left out ${plural(input.icons.length - icons.length, "added icon")} that weren't valid pictures.`);
+  }
+  const missing = dropMissingIcons(diagram.sections, new Set(icons.map((icon) => icon.key)));
+  if (missing) fixes.push(`Removed ${plural(missing, "icon")} from components: the pictures weren't in the file.`);
   const branding = parseBranding(input.branding);
   if (branding) diagram.branding = branding;
   else if (input.branding !== undefined) fixes.push("Left out the export logo and colour: they weren't a valid picture and colour.");

@@ -1,4 +1,4 @@
-import { componentIcon } from "./componentIcons";
+import { iconLabel } from "./customIcons";
 import type { Diagram, DiagramEdge, DiagramNode, SequenceDiagram } from "../types";
 
 /**
@@ -91,7 +91,7 @@ function buildIndex(diagram: Diagram): Entry[] {
 
   function visit(nodes: DiagramNode[], edges: DiagramEdge[], sectionId: string, where: string, detailId?: string) {
     for (const node of nodes) {
-      const icon = node.data.kind === "block" ? componentIcon(node.data.icon)?.label : undefined;
+      const icon = node.data.kind === "block" ? (iconLabel(node.data.icon, diagram.icons) || undefined) : undefined;
       const result: SearchResult = { kind: node.type === "container" ? "container" : node.type === "text" ? "text" : "component", id: node.id, sectionId, detailId, label: node.data.label, where };
       entries.push({
         result,

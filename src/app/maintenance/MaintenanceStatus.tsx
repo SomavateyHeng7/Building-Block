@@ -3,12 +3,10 @@
 import { useEffect, useState } from "react";
 import { useMounted } from "@/components/app/theme-toggle";
 
-/** How often to check whether the site is back. */
 const CHECK_EVERY_MS = 30_000;
 
 async function isBack(): Promise<boolean> {
   try {
-    // The address bar still shows the page the visitor asked for; it answers 503 until we reopen.
     const response = await fetch(window.location.href, { method: "HEAD", cache: "no-store" });
     return response.status !== 503;
   } catch {
@@ -16,7 +14,7 @@ async function isBack(): Promise<boolean> {
   }
 }
 
-/** `until` is the expected end as an ISO time, or null when there isn't one (or it has passed). */
+
 export default function MaintenanceStatus({ until }: { until: string | null }) {
   const mounted = useMounted();
   const [checking, setChecking] = useState(false);

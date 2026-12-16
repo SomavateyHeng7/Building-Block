@@ -3,7 +3,8 @@
 import { useReactFlow } from "@xyflow/react";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
 import { nextSlotInContainer } from "@/lib/diagram/layout/layout";
-import { SHAPES, type ShapeInfo } from "@/lib/diagram/shapes";
+import { BASIC_SHAPES, SHAPES, type ShapeInfo } from "@/lib/diagram/shapes";
+import { NEW_LINE_SIZE } from "@/lib/diagram/freeLine";
 import type { BlockColorKey, BlockShape } from "@/lib/diagram/types";
 import { Icon } from "./shared/Icon";
 import PanelToggle from "./panels/PanelToggle";
@@ -21,6 +22,8 @@ const GRIP = "h-4 w-4 shrink-0 text-zinc-300 opacity-0 transition-opacity group-
 export type PaletteDragPayload =
   | { kind: "container" }
   | { kind: "text" }
+  | { kind: "legend" }
+  | { kind: "line" }
   | { kind: "block"; colorKey: string }
   | { kind: "shape"; shape: BlockShape };
 
@@ -71,6 +74,19 @@ export default function Sidebar({ className = "", onAdded, onCollapse }: Sidebar
       const center = canvasCenter();
       addText({ x: Math.round(center.x - 80), y: Math.round(center.y - 16) });
     }
+    onAdded?.();
+  }
+
+  /** A legend box, at the middle of the screen (it describes the canvas, so it isn't put in a container). */
+  function tapAddLegend() {
+    const center = canvasCenter();
+    useDiagramStore.getState().addLegendBox({ x: Math.round(center.x - 100), y: Math.round(center.y - 30) });
+    onAdded?.();
+  }
+
+  function tapAddLine() {
+    const center = canvasCenter();
+    useDiagramStore.getState().addFreeLine({ x: Math.round(center.x - NEW_LINE_SIZE.width / 2), y: Math.round(center.y - NEW_LINE_SIZE.height / 2) });
     onAdded?.();
   }
 
@@ -140,6 +156,22 @@ export default function Sidebar({ className = "", onAdded, onCollapse }: Sidebar
           <span className="flex-1 truncate">Text box</span>
           <Icon name="grip" className={GRIP} />
         </div>
+        <div {...itemProps(tapAddLegend, { kind: "legend" })} className={ITEM} title="A box listing the categories used on this canvas, with their colours">
+          <span aria-hidden className="flex h-5 w-7 shrink-0 flex-col justify-center gap-0.5 rounded border border-dashed border-zinc-300 px-1 dark:border-zinc-600">
+            <span className="h-1 w-full rounded-sm bg-emerald-400" />
+            <span className="h-1 w-full rounded-sm bg-amber-400" />
+          </span>
+          <span className="flex-1 truncate">Legend box</span>
+          <Icon name="grip" className={GRIP} />
+        </div>
+        <div {...itemProps(tapAddLine, { kind: "line" })} className={ITEM} title="A line joined to nothing (Visio's Line tool): drag its ends anywhere; Shift keeps it level, upright or at 45°">
+          <svg aria-hidden viewBox="0 0 28 20" className="h-5 w-7 shrink-0 text-zinc-500">
+            <path d="M3 16L23 4" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" />
+            <path d="M18 3.5L24.5 3L22 9" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span className="flex-1 truncate">Line</span>
+          <Icon name="grip" className={GRIP} />
+        </div>
       </section>
 
       <section>
@@ -171,6 +203,24 @@ export default function Sidebar({ className = "", onAdded, onCollapse }: Sidebar
         <h2 className={HEADING}>Flowchart</h2>
         <div className="grid grid-cols-4 gap-1">
           {SHAPES.map((info) => (
+            <div
+              key={info.shape}
+              {...itemProps(() => tapAddShape(info), { kind: "shape", shape: info.shape })}
+              title={`${info.label}: ${info.hint}`}
+              aria-label={`${info.label} shape`}
+              className="flex cursor-grab flex-col items-center gap-1 rounded-lg border border-transparent p-1.5 text-[10px] text-zinc-600 transition-colors hover:border-zinc-200 hover:bg-zinc-50 active:cursor-grabbing dark:text-zinc-300 dark:hover:border-zinc-800 dark:hover:bg-zinc-900"
+            >
+              <ShapeIcon info={info} />
+              <span className="w-full truncate text-center">{info.label}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <h2 className={HEADING}>Basic shapes</h2>
+        <div className="grid grid-cols-4 gap-1">
+          {BASIC_SHAPES.map((info) => (
             <div
               key={info.shape}
               {...itemProps(() => tapAddShape(info), { kind: "shape", shape: info.shape })}

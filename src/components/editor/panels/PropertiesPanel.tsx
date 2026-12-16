@@ -3,18 +3,25 @@
 import { useReactFlow } from "@xyflow/react";
 import { safeWebAddress } from "@/lib/diagram/features/webAddress";
 import CommentsSection from "./CommentsSection";
-import { useState, type ReactNode } from "react";
-import { getActiveSection, useDiagramStore, type ActiveView } from "@/lib/diagram/store";
+import { useRef, useState, type ReactNode } from "react";
+import { useTheme } from "next-themes";
+import { getActiveSection, selectedEdgeIdsOf, useDiagramStore, type ActiveView, type ConnectionPatch } from "@/lib/diagram/store";
 import { suggestConnectionSides, type ArrangeOp } from "@/lib/diagram/layout/layout";
 import { connectionCaption } from "@/lib/diagram/layout/flowAdapter";
 import type {
   BlockColorKey,
+  BlockNodeData,
+  BlockTextStyle,
+  LineEndMark,
+  ConnectionArrowhead,
   ConnectionDirection,
   ConnectionLineStyle,
+  ConnectionWeight,
   ConnectionShape,
   ContainerNodeData,
   DiagramEdge,
   DiagramNode,
+  FreeLine,
   TextAlign,
   TextNodeData,
   ContainerStyle,
@@ -24,15 +31,18 @@ import type {
   NodeDetails,
   OutlineStyle,
 } from "@/lib/diagram/types";
-import { COMPONENT_ICONS, type ComponentIconKey } from "@/lib/diagram/features/componentIcons";
-import { defaultLabel, isSequenceSection } from "@/lib/diagram/factory";
+import { COMPONENT_ICONS } from "@/lib/diagram/features/componentIcons";
+import { MAX_CUSTOM_ICONS, iconFromFile, iconNameFromFile, isCustomIconKey } from "@/lib/diagram/features/customIcons";
+import { defaultLabel, isSequenceSection, tidyName } from "@/lib/diagram/factory";
 import { Icon } from "../shared/Icon";
 import { ComponentIcon, NOTE_KINDS, NOTES_FIELD_ID, type NoteKind } from "../canvas/nodes/BlockNode";
 import ColorPicker from "./ColorPicker";
 import { requestDelete, ungroup } from "../shared/deletePrompt";
 import SequencePanel from "../sequence/SequencePanel";
 import { ShapeIcon } from "../Sidebar";
-import { SHAPES, shapeInfo } from "@/lib/diagram/shapes";
+import { ALL_SHAPES, shapeInfo } from "@/lib/diagram/shapes";
+import { readableTextOn } from "@/lib/diagram/palette";
+import { LINE_ENDS, lineEnds, withLineEnd } from "@/lib/diagram/lineEnds";
 import { DEFAULT_FONT_SIZE } from "../canvas/nodes/TextNode";
 import { addL1ContextAndShow, focusNodes, goTo } from "../canvas/canvasFocus";
 import { connectionSuggestions, isAsyncProtocol, l1Neighbours, landscapeSummary, protocolChips } from "@/lib/diagram/features/levelTools";
@@ -244,6 +254,79 @@ const TEXT_ALIGN_OPTIONS: { value: TextAlign; label: string; icon: string }[] = 
 const FONT_SIZES = [10, 12, 14, 16, 20, 24, 32, 48];
 
 /** A text box: what it says and how it looks. */
+/** A free line (`TextNodeData.line`): its caption, ends, colour, weight and dashes. */
+function FreeLinePanel({ node, data, line, action }: { node: DiagramNode; data: TextNodeData; line: FreeLine; action?: ReactNode }) {
+  const updateNodeLabel = useDiagramStore((state) => state.updateNodeLabel);
+  const updateFreeLine = useDiagramStore((state) => state.updateFreeLine);
+  const { resolvedTheme } = useTheme();
+  return (
+    <div className={PANEL}>
+      <PanelTitle action={action}>Line</PanelTitle>
+      <label className={FIELD_LABEL}>
+        Caption
+        <input className={FIELD} placeholder="None" value={data.label} onChange={(event) => updateNodeLabel(node.id, event.target.value)} />
+      </label>
+      <div className={FIELD_LABEL}>
+        Line ends
+        <div className="grid grid-cols-2 gap-2">
+          {(["start", "end"] as const).map((which) => (
+            <label key={which} className="flex flex-col gap-1 text-[11px] font-normal text-zinc-500">
+              {which === "start" ? "Start" : "End"}
+              <select
+                className={FIELD}
+                aria-label={which === "start" ? "Mark at the start" : "Mark at the end"}
+                value={(which === "start" ? line.startMark : line.endMark) ?? "none"}
+                onChange={(event) => updateFreeLine(node.id, { [which === "start" ? "startMark" : "endMark"]: event.target.value as LineEndMark })}
+              >
+                {(["Arrows", "UML", "Crow's foot"] as const).map((group) => (
+                  <optgroup key={group} label={group}>
+                    {LINE_ENDS.filter((info) => info.group === group).map((info) => (
+                      <option key={info.mark} value={info.mark}>
+                        {info.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        <span className="text-[11px] font-normal text-zinc-400">Drag the blue dots at its ends to move them; hold Shift to keep it level, upright or at 45°.</span>
+      </div>
+      <div className={FIELD_LABEL}>
+        Line
+        <Segmented label="Line" options={LINE_OPTIONS} value={line.style ?? "solid"} onChange={(style) => updateFreeLine(node.id, { style: style === "solid" ? undefined : style })} />
+      </div>
+      <div className={FIELD_LABEL}>
+        Colour and thickness
+        <div className="flex items-center gap-2">
+          <ColorPicker
+            size="md"
+            label="Line colour"
+            value={line.color ?? (resolvedTheme === "dark" ? DEFAULT_LINE_COLOR.dark : DEFAULT_LINE_COLOR.light)}
+            onChange={(color) => updateFreeLine(node.id, { color })}
+          />
+          <div className="flex-1">
+            <Segmented
+              label="Line thickness"
+              options={WEIGHT_OPTIONS}
+              value={line.weight ?? "normal"}
+              onChange={(weight) => updateFreeLine(node.id, { weight: weight === "normal" ? undefined : weight })}
+            />
+          </div>
+        </div>
+      </div>
+      <CommentsSection targetId={node.id} />
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => requestDelete([node.id])} className={DELETE_BUTTON}>
+          <Icon name="trash" className="h-3.5 w-3.5" />
+          Delete line
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function TextPanel({ node, data, action }: { node: DiagramNode; data: TextNodeData; action?: ReactNode }) {
   const updateNodeLabel = useDiagramStore((state) => state.updateNodeLabel);
   const updateTextStyle = useDiagramStore((state) => state.updateTextStyle);
@@ -253,9 +336,26 @@ function TextPanel({ node, data, action }: { node: DiagramNode; data: TextNodeDa
   );
   return (
     <div className={PANEL}>
-      <PanelTitle action={action}>Text box</PanelTitle>
+      <PanelTitle action={action}>{data.legend ? "Legend box" : "Text box"}</PanelTitle>
+      {data.legend && (
+        <div className={FIELD_LABEL}>
+          Shows
+          <Segmented
+            label="Categories shown"
+            options={[
+              { value: "used" as const, label: "Used here" },
+              { value: "all" as const, label: "Every category" },
+            ]}
+            value={data.legend}
+            onChange={(legend) => updateTextStyle(node.id, { legend })}
+          />
+          <span className="text-[11px] font-normal text-zinc-400">
+            It follows the legend: rename, recolour or reorder categories in the Legend panel and it keeps up.
+          </span>
+        </div>
+      )}
       <label className={FIELD_LABEL}>
-        Text
+        {data.legend ? "Title" : "Text"}
         <textarea
           rows={4}
           className={`${FIELD} field-sizing-content max-h-80 min-h-20 resize-y`}
@@ -308,7 +408,7 @@ function TextPanel({ node, data, action }: { node: DiagramNode; data: TextNodeDa
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => requestDelete([node.id])} className={DELETE_BUTTON}>
           <Icon name="trash" className="h-3.5 w-3.5" />
-          Delete text box
+          {data.legend ? "Delete legend box" : "Delete text box"}
         </button>
       </div>
     </div>
@@ -393,6 +493,95 @@ function ContainerStyleControls({
   );
 }
 
+/**
+ * A component's text and outline (Visio's Font and Line), and turning it a quarter: for one component, or every
+ * selected one (`ids`), showing the first one's values.
+ */
+function BlockStyleControls({ ids, data, fill }: { ids: string[]; data: BlockNodeData; fill: string }) {
+  const updateBlockStyle = useDiagramStore((state) => state.updateBlockStyle);
+  const rotateNodes = useDiagramStore((state) => state.rotateNodes);
+  const set = (patch: BlockTextStyle) => updateBlockStyle(ids, patch);
+  const toggle = "rounded px-2 py-1 text-xs";
+  const on = "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900";
+  const off = "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800";
+  const custom = data.textColor || data.fontSize || data.bold || data.italic;
+  return (
+    <>
+      <div className={FIELD_LABEL}>
+        Text
+        <div className="flex items-center gap-2">
+          <ColorPicker size="md" label="Text colour" value={data.textColor ?? readableTextOn(fill)} onChange={(textColor) => set({ textColor })} />
+          <input
+            type="number"
+            aria-label="Text size"
+            title="Text size, in pixels"
+            min={8}
+            max={96}
+            className={`${FIELD} w-16`}
+            value={data.fontSize ?? 12}
+            onChange={(event) => {
+              const size = Math.round(Number(event.target.value));
+              if (size >= 8 && size <= 96) set({ fontSize: size === 12 ? undefined : size });
+            }}
+          />
+          <div className="flex rounded-md border border-zinc-300 p-0.5 dark:border-zinc-700">
+            <button type="button" aria-pressed={!!data.bold} aria-label="Bold" title="Bold" className={`${toggle} font-bold ${data.bold ? on : off}`} onClick={() => set({ bold: !data.bold })}>
+              B
+            </button>
+            <button type="button" aria-pressed={!!data.italic} aria-label="Italic" title="Italic" className={`${toggle} italic ${data.italic ? on : off}`} onClick={() => set({ italic: !data.italic })}>
+              I
+            </button>
+          </div>
+        </div>
+        {custom && (
+          <button
+            type="button"
+            className="self-start text-[11px] font-normal text-blue-600 hover:underline dark:text-blue-400"
+            onClick={() => set({ textColor: undefined, fontSize: undefined, bold: undefined, italic: undefined })}
+          >
+            Reset text
+          </button>
+        )}
+      </div>
+      <div className={FIELD_LABEL}>
+        Outline
+        <div className="flex items-center gap-2">
+          <ColorPicker size="md" label="Outline colour" value={data.outlineColor ?? "#71717a"} onChange={(outlineColor) => set({ outlineColor })} />
+          <div className="flex-1">
+            <Segmented
+              label="Outline style"
+              options={OUTLINE_STYLES}
+              value={data.outlineStyle ?? (data.colorKey ? "solid" : "dashed")}
+              onChange={(outlineStyle) => set({ outlineStyle })}
+            />
+          </div>
+        </div>
+        {(data.outlineColor || data.outlineStyle) && (
+          <button
+            type="button"
+            className="self-start text-[11px] font-normal text-blue-600 hover:underline dark:text-blue-400"
+            onClick={() => set({ outlineColor: undefined, outlineStyle: undefined })}
+          >
+            Reset outline
+          </button>
+        )}
+      </div>
+      <div className={FIELD_LABEL}>
+        Rotate
+        <div className="flex gap-1.5">
+          <button type="button" className={ACTION_BUTTON} onClick={() => rotateNodes(ids, -90)}>
+            ↺ Left
+          </button>
+          <button type="button" className={ACTION_BUTTON} onClick={() => rotateNodes(ids, 90)}>
+            ↻ Right
+          </button>
+        </div>
+        <span className="text-[11px] font-normal text-zinc-400">A quarter turn: the box swaps width and height; the name stays upright.</span>
+      </div>
+    </>
+  );
+}
+
 function ColorSwatches({
   legend,
   activeKey,
@@ -425,33 +614,120 @@ function ColorSwatches({
   );
 }
 
-/** The built-in icons for a component, plus "None". */
-function IconPicker({ value, onPick }: { value?: ComponentIconKey; onPick: (icon: ComponentIconKey | undefined) => void }) {
+type IconValue = BlockNodeData["icon"];
+
+/**
+ * The icons for a component: "None", the built-in set, then the diagram's own (added here from a picture, kept in the
+ * file). Picking one sets it; "Add your own…" reads pictures and picks the last one added.
+ */
+function IconPicker({
+  value,
+  mixed = false,
+  onPick,
+}: {
+  value?: IconValue;
+  /** Several components with different icons: none is shown as chosen. */
+  mixed?: boolean;
+  onPick: (icon: IconValue) => void;
+}) {
+  const custom = useDiagramStore((state) => state.diagram.icons);
+  const addCustomIcon = useDiagramStore((state) => state.addCustomIcon);
+  const removeCustomIcon = useDiagramStore((state) => state.removeCustomIcon);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const chosenCustom = !mixed && isCustomIconKey(value) ? custom?.find((icon) => icon.key === value) : undefined;
   const option = (active: boolean) =>
     `flex h-8 min-h-0 w-8 items-center justify-center rounded-md border transition-colors ${
       active
         ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
         : "border-zinc-300 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
     }`;
+
+  async function addFiles(files: FileList | null) {
+    setError(null);
+    let last: IconValue;
+    for (const file of [...(files ?? [])]) {
+      try {
+        const key = addCustomIcon(iconNameFromFile(file.name), await iconFromFile(file));
+        if (!key) {
+          setError(`A diagram can hold ${MAX_CUSTOM_ICONS} icons of its own. Remove one to add another.`);
+          break;
+        }
+        last = key;
+      } catch (problem) {
+        setError(`${file.name}: ${problem instanceof Error ? problem.message : "that picture couldn't be used."}`);
+      }
+    }
+    if (last) onPick(last);
+  }
+
   return (
-    <div role="radiogroup" aria-label="Icon" className="flex flex-wrap gap-1.5">
-      <button type="button" role="radio" aria-checked={!value} title="No icon" aria-label="No icon" className={option(!value)} onClick={() => onPick(undefined)}>
-        <Icon name="x" className="h-3.5 w-3.5" />
-      </button>
-      {COMPONENT_ICONS.map((icon) => (
-        <button
-          key={icon.key}
-          type="button"
-          role="radio"
-          aria-checked={value === icon.key}
-          title={icon.label}
-          aria-label={icon.label}
-          className={option(value === icon.key)}
-          onClick={() => onPick(icon.key)}
-        >
-          <ComponentIcon path={icon.path} />
+    <div className="flex flex-col gap-1.5">
+      <div role="radiogroup" aria-label="Icon" className="flex flex-wrap gap-1.5">
+        <button type="button" role="radio" aria-checked={!mixed && !value} title="No icon" aria-label="No icon" className={option(!mixed && !value)} onClick={() => onPick(undefined)}>
+          <Icon name="x" className="h-3.5 w-3.5" />
         </button>
-      ))}
+        {COMPONENT_ICONS.map((icon) => (
+          <button
+            key={icon.key}
+            type="button"
+            role="radio"
+            aria-checked={!mixed && value === icon.key}
+            title={icon.label}
+            aria-label={icon.label}
+            className={option(!mixed && value === icon.key)}
+            onClick={() => onPick(icon.key)}
+          >
+            <ComponentIcon path={icon.path} />
+          </button>
+        ))}
+        {custom?.map((icon) => (
+          <button
+            key={icon.key}
+            type="button"
+            role="radio"
+            aria-checked={!mixed && value === icon.key}
+            title={`${icon.label} (this diagram's own)`}
+            aria-label={icon.label}
+            className={`${option(!mixed && value === icon.key)} !bg-white dark:!bg-zinc-100`}
+            onClick={() => onPick(icon.key)}
+          >
+            {/* A data address, so there is nothing for the framework's image loader to optimise. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={icon.image} alt="" className="h-5 w-5 object-contain" />
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-normal">
+        <button type="button" className="text-blue-600 hover:underline dark:text-blue-400" onClick={() => fileInput.current?.click()}>
+          Add your own…
+        </button>
+        {chosenCustom && (
+          <button
+            type="button"
+            className="text-zinc-500 hover:text-red-600 hover:underline"
+            title="Remove this icon from the diagram, and from every component showing it"
+            onClick={() => removeCustomIcon(chosenCustom.key)}
+          >
+            Remove “{chosenCustom.label}” from the diagram
+          </button>
+        )}
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+          className="hidden"
+          onChange={(event) => {
+            void addFiles(event.target.files);
+            event.target.value = "";
+          }}
+        />
+      </div>
+      <span className="text-[11px] font-normal text-zinc-400">
+        PNG, JPEG, WebP or SVG, such as your cloud provider&apos;s icons. They&apos;re kept small, in the diagram&apos;s file.
+      </span>
+      {error && <span className="text-[11px] font-normal text-red-600 dark:text-red-400">{error}</span>}
     </div>
   );
 }
@@ -753,11 +1029,29 @@ const LINE_OPTIONS: { value: ConnectionLineStyle; label: string }[] = [
   { value: "solid", label: "Solid" },
   { value: "dashed", label: "Dashed" },
 ];
+const WEIGHT_OPTIONS: { value: ConnectionWeight | "normal"; label: string }[] = [
+  { value: "thin", label: "Thin" },
+  { value: "normal", label: "Normal" },
+  { value: "thick", label: "Thick" },
+  { value: "heavy", label: "Heavy" },
+];
+const ARROWHEAD_OPTIONS: { value: ConnectionArrowhead; label: string }[] = [
+  { value: "filled", label: "Filled" },
+  { value: "open", label: "Open" },
+];
+/** A line's default colour in each theme (`toFlowEdges`), shown on the picker until one is chosen. */
+const DEFAULT_LINE_COLOR = { light: "#52525b", dark: "#a1a1aa" };
 
 function ConnectionPanel({ edge, action }: { edge: DiagramEdge; action?: ReactNode }) {
   const section = useDiagramStore((state) => getActiveSection(state.diagram));
   const updateConnection = useDiagramStore((state) => state.updateConnection);
+  const updateConnections = useDiagramStore((state) => state.updateConnections);
   const reverseConnection = useDiagramStore((state) => state.reverseConnection);
+  const together = useDiagramStore((state) => selectedEdgeIdsOf(state).length);
+  const { resolvedTheme } = useTheme();
+  /** How a line looks (arrows, route, line, colour, weight) goes to every selected line; what it says is this one's. */
+  const restyle = (patch: ConnectionPatch) =>
+    together > 1 ? updateConnections(selectedEdgeIdsOf(useDiagramStore.getState()), patch) : updateConnection(edge.id, patch);
   const deleteConnections = useDiagramStore((state) => state.deleteConnections);
   const setSelection = useDiagramStore((state) => state.setSelection);
   const setNumberConnections = useDiagramStore((state) => state.setNumberConnections);
@@ -785,6 +1079,12 @@ function ConnectionPanel({ edge, action }: { edge: DiagramEdge; action?: ReactNo
         {end(edge.source)} → {end(edge.target)}
         <span className="hidden text-zinc-400 pointer-fine:inline"> · double-click the line to type on it</span>
       </p>
+      {together > 1 && (
+        <p className="rounded-md bg-blue-50 px-2.5 py-2 text-xs text-blue-800 dark:bg-blue-950/50 dark:text-blue-200">
+          {together} lines selected: drag one to move them all, or press Delete to remove them. Arrows, route, sides, line,
+          colour and thickness change all {together}; the text is this line&apos;s. Shift-click a line to add it or take it out.
+        </p>
+      )}
 
       <label className={FIELD_LABEL}>
         What flows
@@ -883,7 +1183,7 @@ function ConnectionPanel({ edge, action }: { edge: DiagramEdge; action?: ReactNo
           label="Arrows"
           options={DIRECTION_OPTIONS}
           value={edge.direction ?? "forward"}
-          onChange={(direction) => updateConnection(edge.id, { direction })}
+          onChange={(direction) => restyle({ direction, startMark: undefined, endMark: undefined })}
         />
       </div>
       <div className={FIELD_LABEL}>
@@ -892,14 +1192,15 @@ function ConnectionPanel({ edge, action }: { edge: DiagramEdge; action?: ReactNo
           label="Route"
           options={SHAPE_OPTIONS}
           value={edge.shape ?? "step"}
-          onChange={(shape) => updateConnection(edge.id, { shape })}
+          onChange={(shape) => restyle({ shape })}
         />
         <span className="text-[11px] font-normal text-zinc-400">
-          Drag the blue dot on the line to move it clear of other boxes; double-click the dot to put it back.
+          Drag the line or its caption to move them, or an end dot onto another box; right-click for more.
+          Double-click a blue handle to put the line back.
         </span>
-        {edge.bend && (
+        {(edge.bend || edge.runs || edge.endRuns || edge.labelOffset) && (
           <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={ACTION_BUTTON} onClick={() => updateConnection(edge.id, { bend: undefined })}>
+            <button type="button" className={ACTION_BUTTON} onClick={() => updateConnection(edge.id, { bend: undefined, runs: undefined, endRuns: undefined, labelOffset: undefined })}>
               Reset line
             </button>
           </div>
@@ -932,9 +1233,75 @@ function ConnectionPanel({ edge, action }: { edge: DiagramEdge; action?: ReactNo
           label="Line"
           options={LINE_OPTIONS}
           value={edge.style ?? "solid"}
-          onChange={(style) => updateConnection(edge.id, { style })}
+          onChange={(style) => restyle({ style })}
         />
         <span className="text-[11px] font-normal text-zinc-400">Dashed is the usual way to show asynchronous calls.</span>
+      </div>
+      <div className={FIELD_LABEL}>
+        Colour and thickness
+        <div className="flex items-center gap-2">
+          <ColorPicker
+            size="md"
+            label="Line colour"
+            value={edge.color ?? (resolvedTheme === "dark" ? DEFAULT_LINE_COLOR.dark : DEFAULT_LINE_COLOR.light)}
+            onChange={(color) => restyle({ color })}
+          />
+          <div className="flex-1">
+            <Segmented
+              label="Line thickness"
+              options={WEIGHT_OPTIONS}
+              value={edge.weight ?? "normal"}
+              onChange={(weight) => restyle({ weight: weight === "normal" ? undefined : weight })}
+            />
+          </div>
+        </div>
+        {edge.color && (
+          <button
+            type="button"
+            className="self-start text-[11px] font-normal text-blue-600 hover:underline dark:text-blue-400"
+            onClick={() => restyle({ color: undefined })}
+          >
+            Reset to default colour
+          </button>
+        )}
+      </div>
+      {(edge.direction ?? "forward") !== "none" && (
+        <div className={FIELD_LABEL}>
+          Arrowheads
+          <Segmented
+            label="Arrowheads"
+            options={ARROWHEAD_OPTIONS}
+            value={edge.arrowhead ?? "filled"}
+            onChange={(arrowhead) => restyle({ arrowhead: arrowhead === "filled" ? undefined : arrowhead, startMark: undefined, endMark: undefined })}
+          />
+        </div>
+      )}
+      <div className={FIELD_LABEL}>
+        Line ends
+        <div className="grid grid-cols-2 gap-2">
+          {(["start", "end"] as const).map((which) => (
+            <label key={which} className="flex flex-col gap-1 text-[11px] font-normal text-zinc-500">
+              {which === "start" ? "Start" : "End"}
+              <select
+                className={FIELD}
+                aria-label={which === "start" ? "Mark at the start" : "Mark at the end"}
+                value={lineEnds(edge)[which]}
+                onChange={(event) => restyle(withLineEnd(edge, which, event.target.value as LineEndMark))}
+              >
+                {(["Arrows", "UML", "Crow's foot"] as const).map((group) => (
+                  <optgroup key={group} label={group}>
+                    {LINE_ENDS.filter((info) => info.group === group).map((info) => (
+                      <option key={info.mark} value={info.mark}>
+                        {info.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        <span className="text-[11px] font-normal text-zinc-400">Crow&apos;s foot ends are for data models: the start is the table the line leaves, the end the one it reaches.</span>
       </div>
 
       <CommentsSection targetId={edge.id} />
@@ -949,6 +1316,79 @@ function ConnectionPanel({ edge, action }: { edge: DiagramEdge; action?: ReactNo
         </button>
       </div>
     </div>
+  );
+}
+
+/** The value every item shares, or undefined when they differ ("mixed"). */
+function shared<T>(values: T[]): { same: boolean; value: T | undefined } {
+  const same = values.every((value) => value === values[0]);
+  return { same, value: same ? values[0] : undefined };
+}
+
+/**
+ * Technology, owner, shape and icon for several components at once, as Visio's Shape Data does for a selection: a
+ * field shows the value they share, or "Mixed"; anything set goes to every selected component.
+ */
+function ComponentsFields({ ids, components }: { ids: string[]; components: DiagramNode[] }) {
+  const updateComponents = useDiagramStore((state) => state.updateComponents);
+  const blocks = components.flatMap((node) => (node.data.kind === "block" ? [node.data] : []));
+  const technology = shared(blocks.map((data) => data.technology ?? ""));
+  const owner = shared(blocks.map((data) => data.owner ?? ""));
+  const shape = shared(blocks.map((data) => data.shape ?? "process"));
+  const icon = shared(blocks.map((data) => data.icon));
+  const mixed = (field: string) => `Mixed: type to set the ${field} of all ${blocks.length}`;
+
+  return (
+    <>
+      <p className="-mb-2 text-xs font-medium text-zinc-500">{blocks.length} components</p>
+      <label className={FIELD_LABEL}>
+        Technology
+        <input
+          className={FIELD}
+          placeholder={technology.same ? "e.g. Java / Spring Boot, Kafka" : mixed("technology")}
+          value={technology.value ?? ""}
+          onChange={(event) => updateComponents(ids, { technology: event.target.value })}
+        />
+      </label>
+      <label className={FIELD_LABEL}>
+        Owner
+        <input
+          className={FIELD}
+          placeholder={owner.same ? "Team, vendor or contact" : mixed("owner")}
+          value={owner.value ?? ""}
+          onChange={(event) => updateComponents(ids, { owner: event.target.value })}
+        />
+      </label>
+      <div className={FIELD_LABEL}>
+        Shape{!shape.same && <span className="font-normal text-zinc-400"> · mixed</span>}
+        <div role="radiogroup" aria-label="Shape of all" className="grid grid-cols-8 gap-0.5 rounded-md border border-zinc-300 p-0.5 dark:border-zinc-700">
+          {ALL_SHAPES.map((info) => {
+            const active = shape.value === info.shape;
+            return (
+              <button
+                key={info.shape}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                aria-label={info.label}
+                title={`${info.label}: ${info.hint}`}
+                onClick={() => updateComponents(ids, { shape: info.shape })}
+                className={`flex items-center justify-center rounded py-1 ${
+                  active ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                }`}
+              >
+                <ShapeIcon info={info} className="h-4 w-6" />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className={FIELD_LABEL}>
+        Icon{!icon.same && <span className="font-normal text-zinc-400"> · mixed</span>}
+        <IconPicker key={ids.join(",")} value={icon.value} mixed={!icon.same} onPick={(value) => updateComponents(ids, { icon: value })} />
+      </div>
+      {blocks[0] && <BlockStyleControls ids={components.filter((node) => node.data.kind === "block").map((node) => node.id)} data={blocks[0]} fill="#ffffff" />}
+    </>
   );
 }
 
@@ -991,6 +1431,9 @@ function MultiSelectionPanel({ ids, action }: { ids: string[]; action?: ReactNod
         Color all
         <ColorSwatches legend={legend} onPick={(key) => updateNodesColor(ids, key)} />
       </div>
+      {selected.filter((node) => node.type === "block").length > 1 && (
+        <ComponentsFields ids={ids} components={selected.filter((node) => node.type === "block")} />
+      )}
       <div className={FIELD_LABEL}>
         Grouping
         <div className="flex flex-wrap gap-1.5">
@@ -1153,6 +1596,7 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
     );
   }
 
+  if (node.data.kind === "text" && node.data.line) return <FreeLinePanel node={node} data={node.data} line={node.data.line} action={headerAction} />;
   if (node.data.kind === "text") return <TextPanel node={node} data={node.data} action={headerAction} />;
 
   const childCount = section.nodes.filter((candidate) => candidate.parentId === node.id).length;
@@ -1182,15 +1626,32 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
 
       <label className={FIELD_LABEL}>
         Label
-        <input
-          className={FIELD}
-          value={node.data.label}
-          onChange={(event) => updateNodeLabel(node.id, event.target.value)}
-          // A blank name would leave an empty box and an empty row in the component list.
-          onBlur={(event) => {
-            if (!event.target.value.trim()) updateNodeLabel(node.id, defaultLabel(node.type));
-          }}
-        />
+        {node.type === "block" ? (
+          // A component's name can take several lines: Shift+Enter starts one, as on the canvas.
+          <textarea
+            rows={1}
+            className={`${FIELD} field-sizing-content max-h-40 resize-none`}
+            value={node.data.label}
+            onChange={(event) => updateNodeLabel(node.id, event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+            onBlur={(event) => updateNodeLabel(node.id, tidyName(event.target.value) || defaultLabel(node.type))}
+          />
+        ) : (
+          <input
+            className={FIELD}
+            value={node.data.label}
+            onChange={(event) => updateNodeLabel(node.id, event.target.value)}
+            // A blank name would leave an empty box and an empty row in the component list.
+            onBlur={(event) => {
+              if (!event.target.value.trim()) updateNodeLabel(node.id, defaultLabel(node.type));
+            }}
+          />
+        )}
       </label>
 
       <GeometryFields node={node} parent={parentContainer} />
@@ -1209,8 +1670,8 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
       {node.data.kind === "block" && (
         <div className={FIELD_LABEL}>
           Shape
-          <div role="radiogroup" aria-label="Shape" className="grid grid-cols-7 gap-0.5 rounded-md border border-zinc-300 p-0.5 dark:border-zinc-700">
-            {SHAPES.map((info) => {
+          <div role="radiogroup" aria-label="Shape" className="grid grid-cols-8 gap-0.5 rounded-md border border-zinc-300 p-0.5 dark:border-zinc-700">
+            {ALL_SHAPES.map((info) => {
               const active = (node.data.kind === "block" ? (node.data.shape ?? "process") : "process") === info.shape;
               return (
                 <button
@@ -1235,9 +1696,13 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
       )}
 
       {node.data.kind === "block" && (
+        <BlockStyleControls ids={[node.id]} data={node.data} fill={legend.find((entry) => entry.key === node.data.colorKey)?.color ?? "#ffffff"} />
+      )}
+
+      {node.data.kind === "block" && (
         <div className={FIELD_LABEL}>
           Icon
-          <IconPicker value={node.data.icon} onPick={(icon) => updateNodeIcon(node.id, icon)} />
+          <IconPicker key={node.id} value={node.data.icon} onPick={(icon) => updateNodeIcon(node.id, icon)} />
         </div>
       )}
 
