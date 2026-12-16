@@ -33,7 +33,7 @@ import { useDocumentTitle } from "./shared/documentTitle";
 import { EDITOR_TITLE, editorTitle } from "@/lib/editor/editorTitle";
 import ViewSheet from "./canvas/ViewSheet";
 import { ReadOnlyContext, useMediaQuery } from "./shared/viewMode";
-import { getActiveSection, notePointerDown, notePointerUp, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, hasCopiedStyle, notePointerDown, notePointerUp, useDiagramStore } from "@/lib/diagram/store";
 import { nextSlotInContainer, nudgeNodes } from "@/lib/diagram/layout/layout";
 import { saveDiagramToFile, supportsFilePicker, useFileStore, useIsDirty } from "@/lib/diagram/persistence/file";
 import { clearRecoveryCopy, isRecoveryEnabled, markLostUnsaved, useRecoveryEnabled, writeRecoveryCopy } from "@/lib/diagram/persistence/recovery";
@@ -75,7 +75,7 @@ export default function EditorApp() {
   const dirty = useIsDirty();
   useDocumentTitle(opened ? editorTitle(diagram.name, dirty) : EDITOR_TITLE);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState<false | "find" | "replace">(false);
   // Below the lg breakpoint the palette and properties panels are drawers over the canvas.
   const [drawer, setDrawer] = useState<"palette" | "properties" | null>(null);
   // On wide screens the panels sit beside the canvas and can be collapsed to give it more room.
@@ -221,7 +221,13 @@ export default function EditorApp() {
       // Finding things is reading, so it works in view mode too.
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        setSearchOpen(true);
+        setSearchOpen("find");
+        return;
+      }
+      // Visio's Replace (Ctrl+H on every system: ⌘+H would hide the browser on a Mac). Changing things, so not in View.
+      if (event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === "h" && !readOnlyRef.current) {
+        event.preventDefault();
+        setSearchOpen("replace");
         return;
       }
 
@@ -330,6 +336,16 @@ export default function EditorApp() {
         store.restackSelection(event.code === "BracketRight" ? "front" : "back");
         return;
       }
+      // Copy and paste a look (Visio's Format Painter, Office's Copy/Paste Formatting).
+      if (event.shiftKey && (key === "c" || key === "v")) {
+        event.preventDefault();
+        if (key === "c") {
+          if (store.copyStyle()) toast.info("Style copied", { description: "Select boxes or lines and press Ctrl/⌘+Shift+V to give them this look." });
+          else toast.info("Select one box or line to copy its style");
+        } else if (!hasCopiedStyle()) toast.info("Copy a style first", { description: "Select a box or line and press Ctrl/⌘+Shift+C." });
+        else if (!store.pasteStyle()) toast.info("Nothing selected could take that style");
+        return;
+      }
       if (key === "z" && !event.shiftKey) store.undo();
       else if ((key === "z" && event.shiftKey) || key === "y") store.redo();
       else if (key === "c" && hasSelection) store.copySelection();
@@ -425,7 +441,7 @@ export default function EditorApp() {
       <div className="flex h-dvh w-full flex-col bg-zinc-100 pb-safe pt-safe px-safe dark:bg-zinc-900">
         {!presenting && (
           <>
-            <Toolbar onShowShortcuts={() => setHelpOpen(true)} onSearch={() => setSearchOpen(true)} onPresent={startPresenting} />
+            <Toolbar onShowShortcuts={() => setHelpOpen(true)} onSearch={() => setSearchOpen("find")} onPresent={startPresenting} />
             <SectionTabs />
             <DetailBar />
             <CompareBar />
@@ -549,7 +565,7 @@ export default function EditorApp() {
         </main>
       </div>
       {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
-      {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} />}
+      {searchOpen && <SearchDialog replacing={searchOpen === "replace"} canReplace={!readOnly} onClose={() => setSearchOpen(false)} />}
       <DeleteContainerDialog />
       </ReadOnlyContext.Provider>
     </ReactFlowProvider>

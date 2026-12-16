@@ -143,8 +143,16 @@ drawings can change.
 
 Optional `shape` says how it's drawn, after draw.io's Flowchart palette: `process` (a box, the default and never
 written), `terminal` (a pill for a start or end), `decision` (a diamond), `data` (a parallelogram), `document`,
-`database` (a cylinder) or `subprocess` (a box with double sides). `shapes.ts` holds each shape's meaning, usual
-size and outline. An unknown shape is read as a box.
+`database` (a cylinder) or `subprocess` (a box with double sides); or one of Visio's Basic Shapes: `ellipse`,
+`triangle`, `hexagon`, `star`, `arrow` (a block arrow pointing right), `callout`, `cloud` or `note` (`BASIC_SHAPES`;
+these don't make a tab a flowchart). `shapes.ts` holds each shape's meaning, usual size and outline. An unknown shape
+is read as a box.
+
+Optional look, all absent by default (`BlockTextStyle`): `textColor` (`#rrggbb`; absent picks black or white for the
+fill), `fontSize` (8–96 px; absent 12), `bold`, `italic`, `outlineColor` (`#rrggbb`), `outlineStyle` (`solid` or
+`dashed`; absent is solid, or dashed for a component without a category). `rotation` (`90`, `180` or `270`) turns a
+drawn shape clockwise inside its box; the name stays upright. Rotate Left/Right also swaps the box's width and height
+about its middle, so `size` is the turned box. A box or pill keeps no rotation.
 
 ### `TextNodeData` (a text box)
 
@@ -154,6 +162,17 @@ moves with the container it labels. `label` holds the text **as written, line br
 read it like a name); `legend` (`used` or `all`) makes it a **legend box**: the text is its title, and under it are the
 legend's categories, those used on its canvas or all of them, drawn from the legend as it is now; `fontSize` (8–96 px, default 14), `align` (`left` default, `center`, `right`) and `bold` are
 optional. Text boxes are left out of the component list (CSV) and the document's component tables.
+
+`line` makes it a **free line** (Visio's Line tool), joined to nothing: `{ start, startMark?, endMark?, color?,
+weight?, style? }`. It's drawn from the `start` corner of the box (`top-left`, `top-right`, `bottom-left`,
+`bottom-right`) to the opposite one, 8 px in from each (`freeLine.ts`), so a level line is a box 16 px high. The marks,
+weight and style are a connection's (below); `label` is its caption (often empty). Only the line takes clicks, not the
+rest of its box.
+
+```json
+{ "id": "text_l2", "type": "text", "position": { "x": 40, "y": 300 }, "size": { "width": 216, "height": 96 },
+  "data": { "kind": "text", "label": "", "line": { "start": "bottom-left", "endMark": "arrow", "style": "dashed" } } }
+```
 
 ```json
 { "id": "text_k1", "type": "text", "position": { "x": 200, "y": 0 }, "size": { "width": 520, "height": 32 },
@@ -184,6 +203,8 @@ never have their own `detail`. Absent until something is drawn in it, and remove
 | `color` | `#rrggbb`: the line's colour (a comparison shown on the canvas draws over it). | absent: the theme's grey |
 | `weight` | `thin` (1 px), `thick` (3 px) or `heavy` (4.5 px); dashes and arrowheads scale with it. | absent: normal, 1.75 px |
 | `arrowhead` | `open`: open arrowheads instead of filled ones. | absent: filled |
+| `startMark`, `endMark` | The mark at each end, chosen one by one (Visio's line ends): `none`, `arrow`, `open`, `hollow` (UML inheritance), `diamond` (composition), `diamond-open` (aggregation), `circle`, and the crow's foot set `one`, `only-one`, `zero-one`, `many`, `one-many`, `zero-many` (`lineEnds.ts`). They win over `direction` and `arrowhead`; a choice those can say (an arrow at the end, at both ends, none) is written as them instead. **Reversing a line keeps them as start and end**, so they swap round as an arrow does. | absent: from `direction` and `arrowhead` |
+| `sourceAt`, `targetAt` | 0–1: where along its side the end joins (0 left or top, 1 right or bottom), set by dropping an end near a side; in eighths. A glued end doesn't take part in spreading lines apart, and the line stops following the facing sides (`autoSides`). | absent: the middle |
 | `endRuns` | Two numbers: how far the first and last runs are moved across themselves, in canvas pixels; a 16 px stub stays square to the box's side (a line of one run uses the first). **Relative**, like `runs`. | absent |
 
 ## Example file
@@ -306,8 +327,9 @@ throws `DiagramFileError`, whose message is shown to the user.
 | `colorKey` not in the legend | Dropped (the node becomes unassigned). | — |
 | `icon` not a built-in key or a well-formed `custom-…` key, or on a container | Dropped. | "removed N icons this version doesn't have" |
 | `icon` naming one of the diagram's own icons that isn't in `icons` | Dropped. | "Removed N icons from components: the pictures weren't in the file." |
-| Connection `color` not `#rgb`/`#rrggbb`, `weight` not thin/thick/heavy, `arrowhead` not `open` | Dropped (defaults apply). | — |
-| Component `shape` not one of the flowchart shapes | Dropped (drawn as a box). | — |
+| Connection `color` not `#rgb`/`#rrggbb`, `weight` not thin/thick/heavy, `arrowhead` not `open`, a mark not in the list, `sourceAt`/`targetAt` outside 0–1 (or exactly 0.5) | Dropped (defaults apply). | — |
+| Component `shape` not one of the flowchart or basic shapes; `textColor`/`outlineColor` not `#rrggbb`; `rotation` not 90/180/270 | Dropped (drawn as a box, or the usual look). `fontSize` is kept to 8–96. | — |
+| Free line (`line`): `start` not a corner | Read as `top-left`; bad marks, colour, weight or style dropped. | — |
 | Text box: text kept as written (line breaks too, up to 10,000 characters); `fontSize` rounded and kept to 8–96; `align` not `center`/`right`, or `bold` not `true` | Dropped (defaults apply). Size defaults to 160×32. A `parentId` that isn't a container is removed, as for a component. | — |
 | Section `look` (written by one earlier version for a draw.io look) | Ignored. | — |
 | Container style values not in the allowed lists | Dropped (defaults apply). | — |

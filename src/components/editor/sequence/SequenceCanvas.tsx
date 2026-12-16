@@ -34,6 +34,7 @@ import { useSequenceCode } from "./SequenceCode";
 import { Icon } from "../shared/Icon";
 import { selectSequenceItem, useSequenceSelection } from "./sequenceSelection";
 import { useReadOnly } from "../shared/viewMode";
+import { usePresentation } from "../shared/presentation";
 
 const EMPTY: SequenceDiagram = { participants: [], steps: [] };
 /** Pointer travel below this is a click, not a drag. */
@@ -100,6 +101,8 @@ export const FRAME_KINDS: { kind: SequenceBlockKind; label: string; hint: string
 ];
 
 const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2];
+/** Space around the sheet (`m-4`), in screen pixels. */
+const SHEET_MARGIN = 16;
 
 /** Text being written on the sheet, in a field over what it edits (sheet pixels, before zoom). */
 interface Editing {
@@ -222,7 +225,25 @@ export default function SequenceCanvas() {
   const justDragged = useRef(false);
   const stopFollowing = useRef<(() => void) | null>(null);
   useEffect(() => () => stopFollowing.current?.(), []);
-  const [zoom, setZoom] = useState(1);
+  const [chosenZoom, setZoom] = useState(1);
+  // Presenting, the whole sheet is shown, as big as fits (up to 2×), again whenever the screen changes size; the zoom
+  // chosen before comes back afterwards.
+  const presenting = usePresentation((state) => state.presenting);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [fitZoom, setFitZoom] = useState(1);
+  useEffect(() => {
+    const element = scroller.current;
+    if (!presenting || !element) return;
+    const fit = () => {
+      const room = { width: element.clientWidth - SHEET_MARGIN * 2, height: element.clientHeight - SHEET_MARGIN * 2 };
+      setFitZoom(Math.max(0.1, Math.min(2, room.width / layout.width, room.height / layout.height)));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [presenting, layout.width, layout.height]);
+  const zoom = presenting ? fitZoom : chosenZoom;
   const [editing, setEditing] = useState<Editing | null>(null);
   // Something new was added and asked to be named: open its field once it's laid out.
   const [nameNext, setNameNext] = useState<string | null>(null);
@@ -444,8 +465,9 @@ export default function SequenceCanvas() {
   return (
     <div className="flex h-full w-full flex-col bg-white dark:bg-[#1e1e1e]">
       {!readOnly && <SequenceToolbar sequence={sequence} zoom={zoom} onZoom={setZoom} onAdded={setNameNext} />}
-      {readOnly && <ZoomControls zoom={zoom} onZoom={setZoom} className="absolute right-3 top-3 z-10" />}
+      {readOnly && !presenting && <ZoomControls zoom={zoom} onZoom={setZoom} className="absolute right-3 top-3 z-10" />}
     <div
+      ref={scroller}
       className={`min-h-0 flex-1 overflow-auto ${panning ? "cursor-grabbing" : "cursor-grab"}`}
       onPointerDown={startPan}
       onClick={(event) => {
@@ -453,7 +475,7 @@ export default function SequenceCanvas() {
       }}
     >
       {/* The sheet is what exports picture, so spacing and zoom sit on these wrappers, not on it. */}
-      <div className="m-4 w-max" style={{ width: layout.width * zoom, height: layout.height * zoom }}>
+      <div className={presenting ? "mx-auto my-4 w-max" : "m-4 w-max"} style={{ width: layout.width * zoom, height: layout.height * zoom }}>
         <div className="relative origin-top-left" style={{ transform: zoom === 1 ? undefined : `scale(${zoom})`, width: layout.width }}>
         <div className="bb-sequence-sheet" style={{ width: layout.width, height: layout.height, background: ink.sheet }}>
           <svg

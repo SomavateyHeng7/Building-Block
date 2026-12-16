@@ -1,5 +1,6 @@
 "use client";
 
+import { useShiftHeld } from "../../shared/shiftKey";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NodeResizer, type Node, type NodeProps } from "@xyflow/react";
 import { MIN_NODE_SIZE } from "@/lib/diagram/layout/layout";
@@ -8,6 +9,7 @@ import type { LegendEntry, TextNodeData } from "@/lib/diagram/types";
 import { CommentMarker } from "./CommentMarker";
 import { useReadOnly } from "@/components/editor/shared/viewMode";
 import { useRenameRequested } from "./renameRequest";
+import { FreeLineNode } from "./FreeLineNode";
 
 export type TextFlowNode = Node<TextNodeData, "text">;
 
@@ -17,10 +19,19 @@ export const DEFAULT_FONT_SIZE = 14;
  * A free text box on the canvas: double-click (or start typing once it's selected and Enter is pressed) to
  * write in it. Enter adds a line; Ctrl/⌘+Enter, Esc or clicking away finishes.
  */
-function TextNodeComponent({ id, data, selected, height }: NodeProps<TextFlowNode>) {
+function TextNodeComponent(props: NodeProps<TextFlowNode>) {
+  const { id, data, selected, width, height } = props;
+  // A free line is a text box drawn as a line (`TextNodeData.line`).
+  if (data.line) return <FreeLineNode id={id} data={data} line={data.line} selected={!!selected} width={width ?? 160} height={height ?? 16} />;
+  return <PlainTextNode {...props} />;
+}
+
+function PlainTextNode({ id, data, selected, height }: NodeProps<TextFlowNode>) {
   const updateNodeLabel = useDiagramStore((state) => state.updateNodeLabel);
   const content = useRef<HTMLDivElement>(null);
   const readOnly = useReadOnly();
+  // Shift+resize keeps the proportions, as in Visio.
+  const keepRatio = useShiftHeld((state) => state.held);
   const [editing, setEditing] = useState(false);
   const cancelled = useRef(false);
   // The right-click menu's Rename, or F2, opens it as double-clicking does.
@@ -65,6 +76,7 @@ function TextNodeComponent({ id, data, selected, height }: NodeProps<TextFlowNod
       }}
     >
       <NodeResizer
+        keepAspectRatio={keepRatio}
         minWidth={MIN_NODE_SIZE.text.width}
         minHeight={MIN_NODE_SIZE.text.height}
         isVisible={selected && !readOnly && !editing}

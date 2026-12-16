@@ -10,7 +10,6 @@ export const metadata: Metadata = {
   description: "Building Block is free. Plans for companies and enterprises are arranged with us directly.",
 };
 
-/** How people hear about plans that aren't out yet: the waitlist if it's on, else the contact address. */
 const WAITLIST_ON = !!process.env.NEXT_PUBLIC_WAITLIST_URL;
 const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL;
 

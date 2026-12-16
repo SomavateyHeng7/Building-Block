@@ -11,10 +11,11 @@ export const usePresentation = create<{ presenting: boolean }>()(() => ({ presen
 export function startPresenting() {
   if (usePresentation.getState().presenting) return;
   const store = useDiagramStore.getState();
-  // Nothing highlighted, and the tab itself rather than an internal design.
+  // The tab itself rather than an internal design, and nothing highlighted (in that order: closing a design selects
+  // the component it belongs to).
+  if (getActiveSection(store.diagram).parent) store.closeDetail();
   store.setSelection([]);
   store.setSelectedEdge(null);
-  if (getActiveSection(store.diagram).parent) store.closeDetail();
   usePresentation.setState({ presenting: true });
   // Full screen where the browser allows it (it needs the click or key press that started this); without it the
   // presentation still fills the window.

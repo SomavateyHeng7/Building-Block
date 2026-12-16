@@ -33,7 +33,7 @@ Library and jsdom are dev dependencies).
 | --- | --- | --- |
 | `tests/lib/diagram/validate.test.ts` | 24 | File parsing: rejects non-diagrams and newer versions; every repair rule; short colours; size caps |
 | `tests/lib/diagram/persistence/file.test.ts` | 21 | Dirty tracking (incl. tab switches, undo-to-saved, and a never-saved sequence diagram counting as something to lose); save via picker, reuse of the handle, Save As, cancel, failure; `fileBaseName` cases |
-| `tests/lib/diagram/connections.test.ts` | 27 | Connections: creating, refusing, editing, deleting with components, copying; paste/duplicate growing containers; no-op renames; `historyKey`; `defaultLabel` |
+| `tests/lib/diagram/connections.test.ts` | 41 | Connections: creating, refusing, editing, deleting with components, copying; paste/duplicate growing containers; no-op renames; `historyKey`; `defaultLabel`; moving runs and end runs, captions moved off the middle, reversing, splitting a line with a component, several lines selected, a drag as one undo step |
 | `tests/lib/diagram/layout/layout.test.ts` | 22 | Container content extents (computed once per nodes array); align/distribute/size (incl. containers carrying children and leaving containers), grow/fit, next slot, nudging, `dropIntoContainers` |
 | `tests/lib/diagram/detail.test.ts` | 15 | L2: drawing inside a component, back, navigation isn't an edit, undo, emptying, one level deep, copying, legend removal, stable view objects, file round-trip, nested-design repair, CSV "Part of", export titles |
 | `tests/lib/diagram/features/levelTools.test.ts` | 14 | L0 landscape summary by category, L1 suggestions (used first, case-insensitive, inside designs), async protocols, protocol chips, newest protocol on new connections (not on flowcharts), L2 neighbours, "Connected at L1" context (one undo step, once only, reused container, fits, clean file) |
@@ -68,6 +68,22 @@ Library and jsdom are dev dependencies).
 | `tests/templates/flowchart.test.ts` | 9 | The Flowchart template (pills, decisions with Yes/No, a title, Mermaid shapes, a saved file); shapes on blocks; the app's palette, quick add only on tabs with flowchart shapes, an old `look` ignored; dropping flowchart shapes in their categories; quick add (placement, stepping past boxes, one undo, Yes/No, "End") |
 | `tests/lib/diagram/legend.test.ts` | 3 | Reordering entries; removing one moves its items to another, inside internal designs too |
 | `tests/lib/diagram/persistence/recovery.test.ts` | 6 | Recovery copy: off by default, read back like a file, cleared, full or blocked storage reported |
+| `tests/lib/diagram/layout/runs.test.ts` | 14 | A line's movable runs, applying run and end-run offsets (L into Z), snapping a run, the caption following its run, older bends turned into runs |
+| `tests/lib/diagram/layout/avoid.test.ts` | 9 | Routing a line around components in its way (fewest turns, kept clear, square to its sides), lines that cross nothing left alone, curved routes |
+| `tests/lib/diagram/layout/hops.test.ts` | 10 | Line hops: which of two crossing pieces hops, curves only hopped over, clear of corners and ends, close hops merged, hopped paths still found under a dropped component |
+| `tests/lib/diagram/layout/restack.test.ts` | 5 | Bring to front / send to back: above every box, behind its neighbours but never its own container, no undo step when nothing changes |
+| `tests/lib/diagram/canvasMenu.test.ts` | 4 | Paste at a point (relative places kept, dropped into the container underneath, one undo step) |
+| `tests/lib/diagram/styling.test.ts` | 14 | Line colour, thickness and arrowheads (several lines in one step, saved, bad values dropped, from draw.io); editing several components at once; the diagram's own icons (added once, saved, removed everywhere, only valid PNGs kept); legend boxes; PDF paper sizes and orientation |
+| `tests/components/editor/canvas/EdgeMenu.test.tsx` | 7 | A line's right-click menu: its items, route ticked, focus on the first; route, reverse, reset and delete as one undo step each; several selected lines deleted together |
+| `tests/components/editor/canvas/edgeHelpers.test.ts` | 14 | Handle placement clear of the caption, nearby components for a line, the next component in a direction (Alt+arrows), group drags, splicing |
+| `tests/components/editor/canvas/CanvasMenu.test.tsx` | 9 | The box and empty-canvas menus: items, Paste needing a copy, adding centred on the point (one undo step), legend box, several boxes counted and deleted, a container's Fit and Tidy, hidden on another view, gone with the selection |
+| `tests/components/editor/canvas/ZoomBar.test.tsx` | 4 | The zoom bar: percentage, zoom levels with the current one ticked and focused, Fit selection needing a selection, Esc giving focus back |
+| `tests/components/editor/shared/ContextMenu.test.tsx` | 6 | The menu shell: first usable item focused, arrows (round the ends, past disabled items), Home/End, canvas keys kept out, closing by Esc, Tab, a press elsewhere, wheel, resize or blur, kept inside the window |
+| `tests/components/editor/PresentBar.test.tsx` | 4 | Presenting: clears the selection after closing an internal design, changes nothing in the file, moves between tabs within bounds; the bar's tab name and count, back, next and Exit |
+| `tests/lib/diagram/features/replace.test.ts` | 6 | Find and replace: names, details and connections, case and whole words, literal text, internal designs and sequence tabs, one tab only, nothing matched, comments and links left alone |
+| `tests/lib/diagram/features/formatPainter.test.ts` | 4 | Copy and paste style: a component's colour and shape (not its words, one undo step), only what a container can show, line looks (and back to the default), nothing to copy from or paste onto |
+| `tests/lib/diagram/dragCopy.test.ts` | 4 | Ctrl/⌘+drag copies (originals kept, copies and their lines where dropped, one undo step, a container with its contents, dropped into a container); names on several lines tidied and kept on one line for sequence participants |
+| `tests/lib/diagram/drawing.test.ts` | 10 | Line ends (from the arrows setting, folded back, every mark drawn, React Flow's arrows kept for plain ones, saved, bad ones dropped, reversing); gluing an end to a point on a side; basic shapes (not a flowchart); quarter turns about the middle; text and outline for many components in one step, saved, clamped and painted; free lines (box from two ends, Shift angles, one undo step per drag, styles, saved, never joined); draw.io's ER ends, diamonds, hollow arrows, circles, clouds and turned arrows |
 
 `zip.test.ts` shells out to `unzip` and `python3`, which are present on macOS and most Linux CI images.
 
@@ -82,7 +98,7 @@ Library and jsdom are dev dependencies).
 ## Browser tests (TesterArmy)
 
 The app is tested in a real browser by [TesterArmy](https://tester.army): an AI agent follows plain-language steps
-in a cloud browser. The tests are defined in **`testerarmy/tests.mjs`** (56, one or more per area of the app, each on
+in a cloud browser. The tests are defined in **`testerarmy/tests.mjs`** (79, one or more per area of the app, each on
 a desktop, tablet or phone screen) and copied into TesterArmy with `pnpm testerarmy:sync`, so they're reviewed with
 the code. Where the agent can't see or do something itself, a `javascript` step does it: hiding the native file
 pickers and handing the app a file, recording downloads, reading CSS classes and browser storage, measuring contrast.
@@ -165,7 +181,20 @@ a real device or a deployment setting, which is why they're here:
 - [ ] Select one box, hold Alt and point at another: the distances show.
 - [ ] Drag a Text box in, double-click, write two lines: the box grows; Ctrl/⌘+Enter finishes.
 - [ ] Flowchart template: hover a shape, click a blue arrow: a connected shape appears; drag Data/Database shapes
-      from the palette. An L0 template shows no arrows.
+      from the palette. An L0 template shows the arrows too.
+- [ ] Ctrl+drag (⌘+drag on a Mac) a component: a copy is left where you drop it. Hold Shift before or during a drag:
+      it stays straight. Shift+resize keeps proportions. Shift-drag on the canvas, starting inside a container, selects
+      the boxes it covers, connected ones included.
+- [ ] Rename a component with Shift+Enter between two words: two lines on the box and in the panel; the CSV, Mermaid
+      and PlantUML exports put it on one line.
+- [ ] Select a line, set Line ends to One and only one / Zero or many: two bars at the start, a circle and crow's foot
+      at the end, in the line's colour; One way puts plain arrows back. Drag an end to a quarter of a box's top side:
+      it stays a quarter along as the box moves.
+- [ ] Add a Line (palette or canvas menu), drag its end dots (Shift: 45°), double-click for a caption; clicking beside a
+      slanting line selects what's under it. Add a Cloud and a Block arrow, Rotate right: the arrow points down.
+- [ ] A component's Text (colour, size, bold) and Outline (colour, dashed), in light and dark mode and in a PNG export.
+- [ ] Ctrl+H: replace a word on every tab and on one tab; one Ctrl/⌘+Z undoes it. Ctrl/⌘+Shift+C on a box, then
+      Ctrl/⌘+Shift+V on others: same colour and shape, own names.
 
 **Sequence tabs**
 - [ ] Type in the code: the sheet follows; a bad line goes red and stays after clicking away; the sheet keeps the
@@ -183,12 +212,35 @@ a real device or a deployment setting, which is why they're here:
 - [ ] iPhone/iPad: PNG of a large diagram isn't blank.
 
 **Everything else**
+- [ ] Present (F5) a diagram with several tabs and a sequence tab: each is fitted whole, nothing is selected, the zoom
+      bar and minimap are hidden, the bar at the bottom is readable in dark mode; Esc puts everything back.
+- [ ] Right-click a box, the empty canvas and a line: each menu opens by the pointer, inside the window, and Esc gives
+      focus back. Paste here puts a copy where you clicked.
+- [ ] A caption another line runs through: the caption is drawn on top; clicking, double-clicking, dragging and
+      right-clicking it act on its own line, and dragging it doesn't pan the canvas.
 - [ ] Toasts: hover pauses them; errors stay; on a phone they're full width.
 - [ ] `/contact`: validation messages; sending (with an endpoint) or opening the email app (address only).
 - [ ] Maintenance mode on a preview deployment (see [operations](16-operations.md#maintenance-mode-runbook)).
 - [ ] Phone: drawers open and close; tapping the palette adds; handles are visible; no zoom when typing.
 
 ## QA history
+
+**16 December 2026:** QA of the Visio-style connections branch (moving runs, end handles, captions, hops, line menu)
+and the UI round after it (right-click menus, zoom bar, presenting, line colours, own icons, legend boxes, PDF paper).
+Type check, lint, build, unit and performance tests passed, and a Playwright pass on the production build (desktop,
+dark mode, a phone) found and fixed: **a caption crossed by a later line was drawn under it, and clicking it picked the
+other line** (React Flow draws each line in its own layer, so a later line covered an earlier one's caption): captions
+are now drawn in the label layer at their line's level, marked `nodrag nopan` so dragging one doesn't pan the canvas;
+**presenting a sequence tab didn't fit it** (only the canvas was fitted): the sheet now fits the screen while
+presenting and the zoom chosen before comes back; **presenting from an internal design left its component
+selected** (closing the design selected it after the selection was cleared); **Shift-click didn't add a box to the
+selection**, though the panel said so and lines took it: Shift now works beside Cmd/Ctrl; the zoom bar stayed on
+screen while presenting; the presentation bar was hard to see in dark mode; an icon upload's error stayed when
+another component was selected. `pnpm audit` found DOMPurify (through jsPDF), cross-spawn and minimatch advisories,
+cleared with overrides. Twelve test files were added to the table above (and `connections.test.ts` brought up to date) (four new: the menu shell, the canvas menu,
+the zoom bar, presenting), and ten browser tests (box and canvas menus, the zoom bar, presenting a diagram and a
+sequence tab, a crossed caption, Shift-click and editing several components, line styles, legend boxes, own icons,
+PDF paper); their `javascript` checks were run locally with Playwright.
 
 **6 November 2026:** QA of the L0/L1/L2 enhancements (landscape summary, connection suggestions, chips and typing on
 the line, L1 context in internal designs, the camera following, level transitions). A 66-check Playwright pass on the

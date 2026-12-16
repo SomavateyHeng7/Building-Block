@@ -1,3 +1,5 @@
+import { replaceInDiagram, type ReplaceOptions } from "./features/replace";
+import { paintEdge, paintNode, styleOfEdge, styleOfNode, type CopiedStyle } from "./features/formatPainter";
 import { create } from "zustand";
 import { createBlankDiagram, createBlankSection, createId, isSequenceSection } from "./factory";
 import { hasBranding } from "./export/branding";
@@ -5,6 +7,7 @@ import { MAX_CHECKPOINTS, snapshotOf, nextCheckpointName, type Checkpoint } from
 import { MAX_COMMENTS, commentTargets, mergeComments, type MergeResult } from "./features/comments";
 import { nextLegendColor } from "./palette";
 import { isFlowchart, shapeInfo } from "./shapes";
+import { NEW_LINE_SIZE, freeLineBox } from "./freeLine";
 import { syncLinkedParticipants } from "./sequence/sequence";
 import { l1Neighbours, lastProtocol, withL1Context } from "./features/levelTools";
 import {
@@ -35,6 +38,9 @@ import type {
   BlockColorKey,
   BlockNodeData,
   BlockShape,
+  BlockTextStyle,
+  FreeLine,
+  ShapeRotation,
   Branding,
   ComponentDetail,
   ConnectionSide,
@@ -53,7 +59,7 @@ import type {
 } from "./types";
 
 /** Legend categories a flowchart shape takes when added, by name (as in the Flowchart template's legend). */
-const SHAPE_CATEGORY: Record<BlockShape, RegExp> = {
+const SHAPE_CATEGORY: Partial<Record<BlockShape, RegExp>> = {
   process: /\b(step|process)\b/i,
   decision: /decision/i,
   terminal: /\b(start|end)\b/i,
@@ -62,6 +68,7 @@ const SHAPE_CATEGORY: Record<BlockShape, RegExp> = {
   database: /\b(database|store|data)\b/i,
   subprocess: /\b(subprocess|step|process)\b/i,
 };
+const STEP_CATEGORY = /\b(step|process)\b/i;
 
 function touch(diagram: Diagram): Diagram {
   return { ...diagram, updatedAt: new Date().toISOString() };
@@ -346,6 +353,14 @@ function pasteAt(
   };
 }
 
+/** The look Copy style took (Format Painter); like the clipboard, it isn't part of the diagram. */
+let copiedStyle: CopiedStyle | null = null;
+
+/** Whether there's a copied look to paste (for menus that grey Paste style out). */
+export function hasCopiedStyle(): boolean {
+  return copiedStyle !== null;
+}
+
 /** Whether there's anything to paste (for menus that grey Paste out). */
 export function hasClipboard(): boolean {
   return clipboard.length > 0;
@@ -356,6 +371,9 @@ export interface NewConnection {
   target: string;
   sourceSide?: ConnectionSide;
   targetSide?: ConnectionSide;
+  /** Where along its side each end joins, 0–1 (`DiagramEdge.sourceAt`); absent is the middle. */
+  sourceAt?: number;
+  targetAt?: number;
 }
 
 export type ConnectionPatch = Partial<Omit<DiagramEdge, "id" | "source" | "target">>;
@@ -418,6 +436,20 @@ interface DiagramState {
   paste: (at?: Position) => void;
   duplicateSelection: () => void;
   /**
+   * Format Painter: takes the look of the one selected box, or else of the selected line (not its words). Returns
+   * false when there's nothing single to take it from.
+   */
+  copyStyle: () => boolean;
+  /** Puts the copied look on every selected box and line that can show it, as one undo step. Returns how many changed. */
+  pasteStyle: () => number;
+  /**
+   * Visio's Ctrl+drag (⌘ on a Mac): the boxes just dragged go back to where they were in `before` (the view's boxes
+   * when the drag started) and copies of them, with their contents and the connections between them, are left where
+   * they were dropped, dropped into whatever container is under them. The copies are selected. With the drag's
+   * `coalesceKey`, the drag and the copy undo as one step. The clipboard is left alone.
+   */
+  dragCopy: (before: DiagramNode[], ids: string[], options?: { coalesceKey?: string }) => void;
+  /**
    * Deletes nodes. A deleted container's components are kept, out of it, unless they are deleted too:
    * listed in `ids`, or with `withContents`. `edgeIds` are connections deleted in the same undo step.
    */
@@ -473,12 +505,26 @@ interface DiagramState {
   updateTextStyle: (id: string, patch: Pick<TextNodeData, "fontSize" | "align" | "bold" | "legend">) => void;
   /** Adds a legend box (a text box listing the categories, see `TextNodeData.legend`) and selects it. */
   addLegendBox: (position: Position, parentId?: string | null) => void;
+  /** Adds a free line (Visio's Line tool, `TextNodeData.line`): an arrow pointing right, its top-left at `position`. Selects it. */
+  addFreeLine: (position: Position, parentId?: string | null) => void;
+  /**
+   * Puts a free line's ends at `start` and `end` (in its container's coordinates, as positions are). Dragging an end
+   * calls it with the drag's `coalesceKey`, so the drag is one undo step.
+   */
+  placeFreeLine: (id: string, start: Position, end: Position, options?: { coalesceKey?: string }) => void;
+  /** Sets a free line's look (ends, colour, weight, dashes); undefined values go back to the defaults. */
+  updateFreeLine: (id: string, patch: Partial<Omit<FreeLine, "start">>) => void;
   /**
    * Moves or resizes one node to exact pixel values (position is relative to its container, if in one). A
    * component's container grows to keep it inside.
    */
   setNodeGeometry: (id: string, patch: Partial<Position & Size>) => void;
   updateNodeLabel: (id: string, label: string) => void;
+  /**
+   * Find and replace across every tab and internal design (or one tab, with `sectionId`), as one undo step. Returns
+   * how many were replaced. See `features/replace.ts` for what's covered.
+   */
+  replaceText: (find: string, replacement: string, options?: ReplaceOptions & { sectionId?: string }) => number;
   updateNodeColor: (id: string, colorKey: BlockColorKey) => void;
   updateNodesColor: (ids: string[], colorKey: BlockColorKey) => void;
   updateNodeDetails: (id: string, patch: NodeDetails) => void;
@@ -491,6 +537,16 @@ interface DiagramState {
   updateNodeIcon: (id: string, icon: BlockNodeData["icon"]) => void;
   /** Draws a component as a box, a start/end pill or a decision diamond. */
   updateNodeShape: (id: string, shape: BlockShape) => void;
+  /**
+   * Sets the text and outline look of every component among `ids` (Visio's Font and Line): fields given as undefined
+   * go back to the usual look. Typing a colour or size in quick succession is one undo step.
+   */
+  updateBlockStyle: (ids: string[], patch: BlockTextStyle) => void;
+  /**
+   * Turns the components among `ids` a quarter (90 clockwise, -90 anticlockwise), about their middles, as Visio's
+   * Rotate Right / Left: the box swaps its width and height, and a drawn shape (an arrow, a triangle) turns inside it.
+   */
+  rotateNodes: (ids: string[], turn: 90 | -90) => void;
   /** Lays the tab out again: containers in columns (or rows) following the connections. One undo step. */
   tidyDiagram: (direction: TidyDirection) => void;
   /** Shows or hides the step numbers on connections. */
@@ -659,7 +715,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
 
   // A moved end attaches to the side it was dropped on, and any bend or moved run is dropped since it was placed for
   // the old route.
-  reconnectConnection: (id, { source, target, sourceSide, targetSide }) => {
+  reconnectConnection: (id, { source, target, sourceSide, targetSide, sourceAt, targetAt }) => {
     const section = getActiveSection(useDiagramStore.getState().diagram);
     const known = (nodeId: string) => section.nodes.some((node) => node.id === nodeId && node.type !== "text");
     if (source === target || !known(source) || !known(target)) return false;
@@ -677,8 +733,13 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
             delete moved.bend;
             delete moved.runs;
             delete moved.endRuns;
-            // Dropped on the facing sides, it keeps following the components; on any other, it stays there.
-            if (facesEachOther(current.nodes, { source, target, sourceSide, targetSide })) moved.autoSides = true;
+            if (sourceAt === undefined || sourceAt === 0.5) delete moved.sourceAt;
+            else moved.sourceAt = sourceAt;
+            if (targetAt === undefined || targetAt === 0.5) delete moved.targetAt;
+            else moved.targetAt = targetAt;
+            // Dropped on the facing sides, it keeps following the components; on any other, or glued to a point along
+            // a side, it stays there.
+            if (moved.sourceAt === undefined && moved.targetAt === undefined && facesEachOther(current.nodes, { source, target, sourceSide, targetSide })) moved.autoSides = true;
             else delete moved.autoSides;
             return moved;
           }),
@@ -738,6 +799,9 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
                   target: edge.source,
                   sourceSide: edge.targetSide,
                   targetSide: edge.sourceSide,
+                  // The ends stay where they join; the marks stay start and end, so they swap round as an arrow does.
+                  sourceAt: edge.targetAt,
+                  targetAt: edge.sourceAt,
                   // The same line drawn the other way: its runs come in the opposite order.
                   ...(edge.runs ? { runs: [...edge.runs].reverse() } : {}),
                   ...(edge.endRuns ? { endRuns: [edge.endRuns[1], edge.endRuns[0]] as [number, number] } : {}),
@@ -824,6 +888,70 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
           mapActiveSectionFull(state.diagram, (section) => withAdded(section, copies, edges)),
         ),
         selectedNodeIds: copies.map((node) => node.id),
+        selectedEdgeId: null,
+      };
+    }),
+
+  copyStyle: () => {
+    const state = useDiagramStore.getState();
+    const section = getActiveSection(state.diagram);
+    const node = state.selectedNodeIds.length === 1 ? section.nodes.find((candidate) => candidate.id === state.selectedNodeIds[0]) : undefined;
+    const edge = !state.selectedNodeIds.length && state.selectedEdgeId ? section.edges?.find((candidate) => candidate.id === state.selectedEdgeId) : undefined;
+    if (!node && !edge) return false;
+    copiedStyle = node ? styleOfNode(node) : styleOfEdge(edge!);
+    return true;
+  },
+
+  pasteStyle: () => {
+    const style = copiedStyle;
+    if (!style) return 0;
+    const state = useDiagramStore.getState();
+    const section = getActiveSection(state.diagram);
+    const nodeIds = new Set(state.selectedNodeIds);
+    const edgeIds = new Set(selectedEdgeIdsOf(state));
+    let changed = 0;
+    const nodes = section.nodes.map((node) => {
+      if (!nodeIds.has(node.id)) return node;
+      const painted = paintNode(node, style);
+      if (painted !== node) changed += 1;
+      return painted;
+    });
+    const edges = section.edges?.map((edge) => {
+      if (!edgeIds.has(edge.id)) return edge;
+      const painted = paintEdge(edge, style);
+      if (painted !== edge) changed += 1;
+      return painted;
+    });
+    if (changed) {
+      set((current) => commit(current, mapActiveSectionFull(current.diagram, (view) => ({ ...view, nodes, ...(edges ? { edges } : {}) }))));
+    }
+    return changed;
+  },
+
+  dragCopy: (before, ids, options) =>
+    set((state) => {
+      const section = getActiveSection(state.diagram);
+      if (onSequenceTab(state.diagram)) return state;
+      const moved = ids.filter((id) => before.some((node) => node.id === id) && section.nodes.some((node) => node.id === id));
+      if (!moved.length) return state;
+      // Where the dragged boxes' top-left landed, on the canvas.
+      const landed = moved.map((id) => absolutePosition(section.nodes.find((node) => node.id === id)!, section.nodes));
+      const at = { x: Math.min(...landed.map((point) => point.x)), y: Math.min(...landed.map((point) => point.y)) };
+      const entries = toClipboard(before, moved);
+      const { nodes: copies, idMap } = pasteAt(entries, before, at);
+      const edges = copyEdges(section.edges, idMap);
+      const leading = copies.filter((node) => !node.parentId);
+      return {
+        ...commit(
+          state,
+          mapActiveSectionFull(state.diagram, (current) => {
+            // The originals as they were (a container that grew while dragging goes back too).
+            const restored = withAdded({ ...current, nodes: before }, copies, edges);
+            return { ...restored, nodes: dropIntoContainers(restored.nodes, leading.map(({ id, position }) => ({ id, position }))) };
+          }),
+          options?.coalesceKey,
+        ),
+        selectedNodeIds: moved.map((id) => idMap.get(id)!),
         selectedEdgeId: null,
       };
     }),
@@ -1153,8 +1281,8 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       const info = shape ? shapeInfo(shape) : undefined;
       // The category named for the shape, else the one for steps, else the first.
       const named = info
-        ? (state.diagram.legend.find((entry) => SHAPE_CATEGORY[info.shape].test(entry.label)) ??
-            state.diagram.legend.find((entry) => SHAPE_CATEGORY.process.test(entry.label)))?.key
+        ? (state.diagram.legend.find((entry) => SHAPE_CATEGORY[info.shape]?.test(entry.label)) ??
+            state.diagram.legend.find((entry) => STEP_CATEGORY.test(entry.label)))?.key
         : undefined;
       return {
         ...commit(
@@ -1336,6 +1464,76 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       };
     }),
 
+  addFreeLine: (position, parentId = null) =>
+    set((state) => {
+      if (onSequenceTab(state.diagram)) return state;
+      const id = createId("text");
+      return {
+        ...commit(
+          state,
+          mapActiveSection(state.diagram, (nodes) => {
+            const added: DiagramNode[] = [
+              ...nodes,
+              {
+                id,
+                type: "text",
+                position,
+                size: { ...NEW_LINE_SIZE },
+                ...(parentId ? { parentId } : {}),
+                data: { kind: "text", label: "", line: { start: "top-left", endMark: "arrow" } },
+              },
+            ];
+            return parentId ? growContainerToFit(added, parentId) : added;
+          }),
+        ),
+        selectedNodeIds: [id],
+      };
+    }),
+
+  placeFreeLine: (id, start, end, options) =>
+    set((state) => {
+      const node = getActiveSection(state.diagram).nodes.find((candidate) => candidate.id === id);
+      if (node?.data.kind !== "text" || !node.data.line) return state;
+      const box = freeLineBox(start, end);
+      const line = node.data.line;
+      if (
+        box.start === line.start &&
+        box.position.x === node.position.x &&
+        box.position.y === node.position.y &&
+        box.size.width === node.size.width &&
+        box.size.height === node.size.height
+      ) {
+        return state;
+      }
+      return commit(
+        state,
+        mapActiveSection(state.diagram, (nodes) =>
+          nodes.map((candidate) =>
+            candidate.id === id && candidate.data.kind === "text" && candidate.data.line
+              ? { ...candidate, position: box.position, size: box.size, data: { ...candidate.data, line: { ...candidate.data.line, start: box.start } } }
+              : candidate,
+          ),
+        ),
+        options?.coalesceKey,
+      );
+    }),
+
+  updateFreeLine: (id, patch) =>
+    set((state) =>
+      commit(
+        state,
+        mapActiveSection(state.diagram, (nodes) =>
+          nodes.map((node) => {
+            if (node.id !== id || node.data.kind !== "text" || !node.data.line) return node;
+            const line: FreeLine = { ...node.data.line, ...patch };
+            for (const key of Object.keys(patch) as (keyof typeof patch)[]) if (patch[key] === undefined || patch[key] === "none") delete line[key];
+            return { ...node, data: { ...node.data, line } };
+          }),
+        ),
+        `free-line:${id}:${Object.keys(patch).sort().join(",")}`,
+      ),
+    ),
+
   updateTextStyle: (id, patch) =>
     set((state) =>
       commit(
@@ -1380,6 +1578,12 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         `geometry:${id}:${Object.keys(patch).sort().join(",")}`,
       );
     }),
+
+  replaceText: (find, replacement, options) => {
+    const { diagram, count } = replaceInDiagram(useDiagramStore.getState().diagram, find, replacement, options);
+    if (count) set((state) => commit(state, diagram));
+    return count;
+  },
 
   updateNodeLabel: (id, label) =>
     set((state) =>
@@ -1468,6 +1672,54 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         ),
       ),
     ),
+
+  updateBlockStyle: (ids, patch) =>
+    set((state) => {
+      const chosen = new Set(ids);
+      let changed = false;
+      const diagram = mapActiveSection(state.diagram, (nodes) =>
+        nodes.map((node) => {
+          if (!chosen.has(node.id) || node.data.kind !== "block") return node;
+          const data: BlockNodeData = { ...node.data };
+          for (const [key, value] of Object.entries(patch) as [keyof BlockTextStyle, BlockTextStyle[keyof BlockTextStyle]][]) {
+            if (value === undefined || value === false) delete data[key];
+            else (data as Record<string, unknown>)[key] = value;
+          }
+          if (JSON.stringify(data) === JSON.stringify(node.data)) return node;
+          changed = true;
+          return { ...node, data };
+        }),
+      );
+      if (!changed) return state;
+      return commit(state, diagram, `blockStyle:${[...chosen].sort().join(",")}:${Object.keys(patch).sort().join(",")}`);
+    }),
+
+  rotateNodes: (ids, turn) =>
+    set((state) => {
+      const chosen = new Set(ids);
+      const nodes = getActiveSection(state.diagram).nodes;
+      if (!nodes.some((node) => chosen.has(node.id) && node.data.kind === "block")) return state;
+      return commit(
+        state,
+        mapActiveSection(state.diagram, (current) =>
+          current.map((node) => {
+            if (!chosen.has(node.id) || node.data.kind !== "block") return node;
+            const { width, height } = node.size;
+            const turned = (((node.data.rotation ?? 0) + turn + 360) % 360) as 0 | ShapeRotation;
+            const data: BlockNodeData = { ...node.data };
+            // A box or pill looks the same turned; only drawn shapes keep a rotation.
+            if (turned && shapeInfo(node.data.shape).path) data.rotation = turned;
+            else delete data.rotation;
+            return {
+              ...node,
+              position: { x: Math.round(node.position.x + (width - height) / 2), y: Math.round(node.position.y + (height - width) / 2) },
+              size: { width: height, height: width },
+              data,
+            };
+          }),
+        ),
+      );
+    }),
 
   updateNodeIcon: (id, icon) =>
     set((state) => {

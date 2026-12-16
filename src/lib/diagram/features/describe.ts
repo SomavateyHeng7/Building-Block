@@ -37,7 +37,7 @@ function canvas(diagram: Diagram): { nodes: DiagramNode[]; edges: DiagramEdge[] 
 /** "Orders, component in Back office. Category: New. Technology: Java. 2 connections. 1 open comment." */
 export function describeNode(diagram: Diagram, node: DiagramNode, nodes: DiagramNode[], edges: DiagramEdge[]): string {
   const parts = [node.data.label || "Untitled"];
-  const kind = node.type === "container" ? "container" : node.type === "text" ? "text box" : "component";
+  const kind = node.type === "container" ? "container" : node.data.kind === "text" && node.data.line ? "line" : node.type === "text" ? "text box" : "component";
   const parent = nodes.find((candidate) => candidate.id === node.parentId);
   parts[0] += `, ${kind}${parent ? ` in ${parent.data.label}` : ""}`;
   const category = node.data.colorKey ? diagram.legend.find((entry) => entry.key === node.data.colorKey)?.label : undefined;

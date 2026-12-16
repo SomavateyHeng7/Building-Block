@@ -1020,7 +1020,7 @@ ${ok}`,
     ],
   },
   {
-    title: "Flowchart shapes are added from the left panel, and architecture tabs have no blue arrows",
+    title: "Flowchart shapes are added from the left panel, and architecture tabs have blue quick-add arrows too",
     settings: desktop,
     steps: [
       ...openTemplate("Flowchart"),
@@ -1031,9 +1031,10 @@ ${ok}`,
       act("If asked about unsaved changes, click 'Don't save'."),
       act("Hover over any component."),
       js(
-        "No quick-add arrows on an architecture tab",
-        `const arrows = document.querySelectorAll(".bb-quick-add").length;
-if (arrows) ${fail("arrows + ' quick-add arrows on an L0 tab'")}
+        "Quick-add arrows on an architecture tab too (as Visio's AutoConnect)",
+        `const node = [...document.querySelectorAll(".react-flow__node-block")].find((el) => el.matches(":hover")) || document.querySelector(".react-flow__node-block");
+const arrows = node ? node.querySelectorAll(".bb-quick-add").length : 0;
+if (arrows !== 4) ${fail("arrows + ' quick-add arrows on the hovered component'")}
 ${ok}`,
       ),
     ],
@@ -1160,6 +1161,367 @@ const selected = [...document.querySelectorAll(".react-flow__node.selected")].ma
 if (selected.length !== 1 || !selected[0].includes("Payment Service")) ${fail('"selected: " + selected.join(", ")')}
 ${ok}`,
       ),
+    ],
+  },
+  {
+    title: "Right-clicking a box or the empty canvas opens a menu that shows each shortcut and acts where you clicked",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Right-click the 'Load Balancer' component."),
+      assert(
+        "A menu opens beside it with 'Open internal design', 'Rename', 'Details', 'Cut', 'Copy', 'Paste here', 'Duplicate', 'Bring to front', 'Send to back', 'Group in container', 'Zoom to this' and 'Delete', most with a shortcut on the right; 'Paste here' is greyed out.",
+      ),
+      act("Press Esc."),
+      assert("The menu closes and 'Load Balancer' is still selected."),
+      remember("boxes", ".react-flow__node"),
+      act("Right-click an empty part of the canvas, well away from every box."),
+      assert("A menu opens with 'Paste here', 'Add component here', 'Add container here', 'Add text here', 'Add legend box here', 'Select all' and 'Fit everything'."),
+      act("Click 'Add component here'."),
+      assert("A new component appears centred where you right-clicked, and it is selected."),
+      expectCount("boxes", ".react-flow__node", 1),
+      act("Press Ctrl+Z (Cmd+Z on a Mac) once."),
+      expectCount("boxes", ".react-flow__node", 0),
+      act("Click the 'Cache' component, press Ctrl+C (Cmd+C on a Mac), then right-click an empty part of the canvas and click 'Paste here'."),
+      assert("A copy of 'Cache' appears with its top-left corner where you right-clicked."),
+    ],
+  },
+  {
+    title: "The zoom bar shows the zoom, its menu sets a level, and the zoom keys zoom the canvas, not the page",
+    settings: desktop,
+    steps: [
+      ...openTemplate("L0 Architecture"),
+      assert("At the bottom left of the canvas, a zoom bar shows −, a percentage, + and a fit button."),
+      act("Click the percentage in the zoom bar."),
+      assert("A menu opens above it listing 50%, 75%, 100%, 150%, 200%, 'Fit everything' and 'Fit selection' (greyed out, as nothing is selected)."),
+      act("Click '100%'."),
+      assert("The menu closes and the zoom bar shows 100%."),
+      js("Remember the page's pixel ratio", `window.__dpr = window.devicePixelRatio;\n${ok}`),
+      act("Click an empty part of the canvas, then press Ctrl and = together (Cmd and = on a Mac)."),
+      assert("The canvas zooms in and the zoom bar shows more than 100%; the page's own text (toolbar, panels) stays the same size."),
+      js(
+        "The browser didn't zoom the page",
+        `if (Math.abs(window.devicePixelRatio - window.__dpr) > 0.01) ${fail('"the page zoomed"')}
+if (window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.01) ${fail('"the page is zoomed " + window.visualViewport.scale')}
+${ok}`,
+      ),
+      act("Press Shift+1."),
+      assert("The whole diagram fits on screen."),
+    ],
+  },
+  {
+    title: "Presenting shows one tab at a time, full screen and read-only, and Esc brings the editor back unchanged",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click '+ Add tab' next to the tabs, then click the 'Overview' tab."),
+      act("Click the component 'Cache' to select it, then press F5."),
+      assert("The toolbar, tabs, side panels, zoom bar and minimap are gone; the whole diagram fills the screen and nothing is selected."),
+      assert("A faint bar at the bottom shows 'Overview', '1 / 2', back and next arrows, and 'Exit'."),
+      act("Press the right arrow key."),
+      assert("The second tab is shown, and the bar says '2 / 2'."),
+      act("Press Esc."),
+      assert("The toolbar, tabs and panels are back, and the save status doesn't say 'Unsaved changes' because of presenting."),
+    ],
+  },
+  {
+    title: "Presenting a sequence tab fits the whole sheet on the screen",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Sequence diagram"),
+      act("Press F5."),
+      assert("The sheet is shown alone, without the code or toolbar, and the zoom buttons are hidden."),
+      js(
+        "The whole sheet fits on the screen",
+        `const sheet = document.querySelector(".bb-sequence-sheet");
+if (!sheet) ${fail('"no sheet"')}
+const box = sheet.getBoundingClientRect();
+if (box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1) ${fail('`sheet runs to ${Math.round(box.right)}×${Math.round(box.bottom)} on a ${window.innerWidth}×${window.innerHeight} screen`')}
+${ok}`,
+      ),
+      act("Press Esc."),
+      assert("The code and toolbar are back, and the zoom shows its earlier value (100%)."),
+    ],
+  },
+  {
+    title: "A caption crossed by another line is drawn above it and double-clicking it edits its own line",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Press Shift+1, then look at the caption 'Requests · HTTPS' between 'Web Front End' and 'Load Balancer'."),
+      assert("The caption's text is whole: no other line is drawn across it."),
+      js(
+        "The caption is the top thing where it's drawn",
+        `const text = [...document.querySelectorAll("text")].find((el) => el.textContent === "Requests · HTTPS");
+if (!text) ${fail('"no caption"')}
+const box = text.getBoundingClientRect();
+for (const fx of [0.2, 0.5, 0.8]) {
+  const top = document.elementFromPoint(box.x + box.width * fx, box.y + box.height / 2);
+  if (!top?.closest(".react-flow__edge-textwrapper")) ${fail('"something else is on top: " + (top?.getAttribute("class") || top?.tagName)')}
+}
+${ok}`,
+      ),
+      act("Double-click the right half of the caption 'Requests · HTTPS'."),
+      assert("The side panel shows the connection 'Web Front End → Load Balancer' (not Admin Console), and its caption is ready to type."),
+    ],
+  },
+  {
+    title: "Shift-click selects several components, and their technology, owner and icon are set together",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the 'Cache' component, then hold Shift and click the 'File Storage' component."),
+      assert("Both components are selected, and the side panel says '2 items selected'."),
+      act("In the side panel, type 'Platform team' in the Owner field and press Tab."),
+      act("Click an empty part of the canvas, then click 'Cache'."),
+      assert("Its Owner field shows 'Platform team'."),
+      act("Click 'File Storage'."),
+      assert("Its Owner field shows 'Platform team' too."),
+      act("Hold Shift and click 'File Storage' again."),
+      assert("'File Storage' is no longer selected."),
+    ],
+  },
+  {
+    title: "A connection gets a colour, a thickness and open arrowheads, and several lines are restyled at once",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the line from 'Background Worker' to 'File Storage' (captioned 'Reports · HTTPS')."),
+      assert("The side panel shows the connection, with a colour and thickness setting (Thin, Normal, Thick, Heavy) and arrowheads (filled or open)."),
+      act("Choose 'Heavy' thickness and 'Open' arrowheads."),
+      assert("The line is drawn thicker and its arrowhead is an open V rather than a filled triangle."),
+      act("Hold Shift and click the line from 'Application Server' to 'Cache' (captioned 'Sessions · Redis')."),
+      assert("Both lines are selected, and the panel says the settings change both."),
+      act("Choose 'Thin' thickness."),
+      assert("Both lines are now drawn thin."),
+      act("Press Ctrl+Z (Cmd+Z on a Mac) once."),
+      assert("Both lines go back to how they were before 'Thin' was chosen, in one step."),
+    ],
+  },
+  {
+    title: "A legend box on the canvas lists the categories used, and follows a renamed category",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("In the Legend panel at the bottom right, click 'Show on canvas'."),
+      assert("A box titled 'Legend' appears on the canvas with a swatch and name for each colour used, such as 'Product Components' and '3rd Party Systems'."),
+      act("In the Legend panel, rename 'Product Components' to 'Core services'."),
+      assert("The legend box on the canvas now says 'Core services' in place of 'Product Components'."),
+      act("Click the legend box and press Delete."),
+      assert("The legend box is gone; the components keep their colours."),
+    ],
+  },
+  {
+    title: "Your own icon is added from an SVG, shows on the component, and a bad file is explained",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the 'Load Balancer' component."),
+      js(
+        "Add an SVG icon (with a script inside, which must not run) and a broken PNG",
+        `window.__iconScriptRan = false;
+const input = [...document.querySelectorAll('input[type="file"]')].find((el) => (el.accept || "").includes("image/svg+xml"));
+if (!input) ${fail('"no icon file input"')}
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><script>window.__iconScriptRan = true</script><circle cx="32" cy="32" r="30" fill="orange"/></svg>';
+const files = new DataTransfer();
+files.items.add(new File([svg], "aws-lambda_64.svg", { type: "image/svg+xml" }));
+files.items.add(new File(["not a picture"], "broken.png", { type: "image/png" }));
+input.files = files.files;
+input.dispatchEvent(new Event("change", { bubbles: true }));
+${ok}`,
+      ),
+      assert("Under Icon, a new orange-circle icon named 'aws lambda 64' is chosen, and a message says 'broken.png: That picture couldn't be read.'"),
+      js(
+        "The component shows the icon as a PNG, and the SVG's script didn't run",
+        `return (async () => {
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  if (window.__iconScriptRan) ${fail('"the SVG script ran"')}
+  const node = [...document.querySelectorAll(".react-flow__node")].find((el) => el.innerText.includes("Load Balancer"));
+  const src = node?.querySelector("img")?.getAttribute("src") || "";
+  if (!src.startsWith("data:image/png;base64,")) ${fail('"icon is " + src.slice(0, 30)')}
+  ${ok}
+})();`,
+      ),
+      act("Click the 'Cache' component."),
+      assert("The 'broken.png' message is no longer shown in the side panel."),
+    ],
+  },
+  {
+    title: "A PDF can be printed on A4, A3, Letter or Legal paper",
+    settings: desktop,
+    steps: [
+      ...openTemplate("L0 Architecture"),
+      captureDownloads,
+      act("Click 'Export'."),
+      act("In the Export dialog, tick 'PDF' and untick every other format."),
+      assert("Under Picture options, 'PDF paper' offers 'Fit to diagram', 'A4', 'A3', 'Letter' and 'Legal'."),
+      act("Choose 'A4', and choose landscape if an orientation is offered."),
+      act("Click the 'Download' button in the Export dialog."),
+      expectDownload(
+        "A PDF on A4 paper was downloaded",
+        `last.name.endsWith(".pdf")`,
+        `const text = await (await fetch(last.href)).text();
+  const box = text.match(/MediaBox\\s*\\[\\s*0 0 ([\\d.]+) ([\\d.]+)/);
+  if (!box) ${fail('"no page size in the PDF"')}
+  const [w, h] = [Number(box[1]), Number(box[2])].sort((a, b) => a - b);
+  if (Math.abs(w - 595.28) > 2 || Math.abs(h - 841.89) > 2) ${fail('"page is " + box[1] + "×" + box[2] + " pt, not A4"')}`,
+      ),
+    ],
+  },
+  {
+    title: "Ctrl/⌘+drag leaves a copy, and Shift keeps a drag straight",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      remember("boxes", ".react-flow__node"),
+      act("Hold Ctrl (Cmd on a Mac), drag the 'Identity Provider' component about 120 pixels down, let go, then release Ctrl."),
+      assert("'Identity Provider' is still where it was, and a second 'Identity Provider' sits where you let go, selected."),
+      expectCount("boxes", ".react-flow__node", 1),
+      act("Press Ctrl+Z (Cmd+Z on a Mac) once."),
+      expectCount("boxes", ".react-flow__node", 0),
+      js("Remember where Cache is", `const el = [...document.querySelectorAll(".react-flow__node")].find((n) => n.innerText.includes("Cache"));
+sessionStorage.setItem("ta:cacheTop", String(Math.round(el.getBoundingClientRect().top)));
+${ok}`),
+      act("Start dragging the 'Cache' component to the right, then hold Shift and keep dragging right and a little down before letting go."),
+      js(
+        "Cache moved across only",
+        `const el = [...document.querySelectorAll(".react-flow__node")].find((n) => n.innerText.includes("Cache"));
+const moved = Math.abs(Math.round(el.getBoundingClientRect().top) - Number(sessionStorage.getItem("ta:cacheTop")));
+if (moved > 1) ${fail('"it moved " + moved + " px up or down"')}
+${ok}`,
+      ),
+    ],
+  },
+  {
+    title: "A component's name can take two lines, and Ctrl+H replaces words everywhere",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Double-click the 'Cache' component, select its name, type 'Session', press Shift+Enter, type 'Cache' and press Enter."),
+      assert("The component now shows 'Session' and 'Cache' on two lines, and the side panel's Label shows both lines."),
+      act("Click an empty part of the canvas, then press Ctrl+H."),
+      assert("The Find dialog opens with a 'Replace with' field, 'Match case', 'Whole words' and 'This tab only' boxes, and a 'Replace all' button."),
+      act("Type 'HTTPS' in the find field and 'TLS' in 'Replace with'."),
+      assert("The dialog says '3 matches to replace'."),
+      act("Click 'Replace all'."),
+      assert("A message says 'Replaced 3 matches' with an Undo button, and the captions now read 'Requests · TLS', 'Admin requests · TLS' and 'Reports · TLS'."),
+      act("Press Ctrl+Z (Cmd+Z on a Mac) once."),
+      assert("The captions say HTTPS again."),
+    ],
+  },
+  {
+    title: "Copy style and paste style give boxes and lines another's look (Format Painter)",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the yellow 'Admin Console' component and press Ctrl+Shift+C (Cmd+Shift+C on a Mac)."),
+      assert("A message says 'Style copied'."),
+      act("Click 'Load Balancer', then Shift-click 'Cache', and press Ctrl+Shift+V (Cmd+Shift+V on a Mac)."),
+      assert("'Load Balancer' and 'Cache' are now yellow like 'Admin Console', and keep their own names."),
+      act("Press Ctrl+Z (Cmd+Z on a Mac) once."),
+      assert("Both go back to their colours, in one step."),
+      act("Right-click the dashed line captioned 'Reports · HTTPS' and click 'Copy style'."),
+      act("Right-click the line captioned 'Sessions · Redis' and click 'Paste style'."),
+      assert("The 'Sessions · Redis' line is now dashed, and keeps its caption."),
+    ],
+  },
+  {
+    title: "Shift+resize keeps a box's proportions",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the 'Cache' component to select it."),
+      js("Remember its proportions", `const el = document.querySelector(".react-flow__node.selected");
+const r = el.getBoundingClientRect();
+sessionStorage.setItem("ta:ratio", String(r.width / r.height));
+${ok}`),
+      act("Hold Shift and drag the selected component's bottom-right corner handle about 60 pixels to the right, then let go and release Shift."),
+      js(
+        "Same proportions, bigger box",
+        `const el = document.querySelector(".react-flow__node.selected");
+const r = el.getBoundingClientRect();
+const before = Number(sessionStorage.getItem("ta:ratio"));
+if (Math.abs(r.width / r.height - before) > 0.08) ${fail('"proportions went from " + before.toFixed(2) + " to " + (r.width / r.height).toFixed(2)')}
+${ok}`,
+      ),
+    ],
+  },
+  {
+    title: "A line can end in crow's foot marks, and its end can join anywhere along a side",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the line captioned 'Requests · HTTPS' to select it."),
+      act("In the details panel, under 'Line ends', set Start to 'One and only one' and End to 'Zero or many'."),
+      js(
+        "The ends are drawn as crow's foot marks",
+        `const path = document.querySelector(".react-flow__edge.selected path.react-flow__edge-path");
+if (!path) ${fail('"no selected line"')}
+const start = path.getAttribute("marker-start") || "";
+const end = path.getAttribute("marker-end") || "";
+if (!start.includes("bb-end-") || !end.includes("bb-end-")) ${fail('"markers: " + start + " / " + end')}
+const marker = document.querySelector(end.slice(4, -1));
+if (!marker || marker.querySelectorAll("path").length < 2) ${fail('"the end marker has no foot and circle"')}
+${ok}`,
+      ),
+      assert("Near 'Web Front End' the line ends in two short bars across it; near 'Load Balancer' in a small circle and a three-pronged crow's foot."),
+      act("Under 'Arrows', click 'One way'."),
+      assert("The line has a plain arrowhead at 'Load Balancer' again, and nothing at the other end."),
+      act("Drag the blue dot at the 'Load Balancer' end of the line onto the top edge of 'Load Balancer', about a quarter of the way in from its left corner, and let go."),
+      assert("The line now meets the top edge of 'Load Balancer' about a quarter of the way along, not at the middle."),
+    ],
+  },
+  {
+    title: "Free lines, basic shapes and rotation",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Right-click an empty part of the canvas below the diagram and click 'Add line here'."),
+      assert("A short arrow pointing right appears, selected, with a blue dot at each end; the details panel is titled 'Line'."),
+      act("Drag the blue dot at its right-hand end down and to the right by about 100 pixels each way, and let go."),
+      assert("The arrow now slants down to where the dot was let go."),
+      act("Double-click the line, type 'Sync', and press Enter."),
+      assert("'Sync' is written in the middle of the line."),
+      act("Click 'Block arrow' under 'Basic shapes' in the left panel."),
+      js(
+        "Remember the block arrow's size",
+        `const el = document.querySelector(".react-flow__node.selected");
+if (!el) ${fail('"nothing selected"')}
+const r = el.getBoundingClientRect();
+sessionStorage.setItem("ta:arrow", r.width + "x" + r.height);
+${ok}`,
+      ),
+      act("In the details panel, under 'Rotate', click '↻ Right'."),
+      js(
+        "It turned a quarter: its width and height swapped",
+        `const el = document.querySelector(".react-flow__node.selected");
+const r = el.getBoundingClientRect();
+const [w, h] = sessionStorage.getItem("ta:arrow").split("x").map(Number);
+if (Math.abs(r.width - h) > 2 || Math.abs(r.height - w) > 2) ${fail('"was " + w + "x" + h + ", now " + r.width + "x" + r.height')}
+if (!el.querySelector("svg g[transform*='rotate(90']")) ${fail('"the arrow shape isn\'t turned"')}
+${ok}`,
+      ),
+      assert("The block arrow now points down, and its name is still written upright."),
+    ],
+  },
+  {
+    title: "A component's text and outline can be styled",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the 'Cache' component to select it."),
+      act("In the details panel, under 'Text', set the size to 18 and click 'B' (bold)."),
+      js(
+        "Its name is bigger and bold",
+        `const el = document.querySelector(".react-flow__node.selected > div");
+const style = getComputedStyle(el);
+if (style.fontSize !== "18px" || Number(style.fontWeight) < 700) ${fail('"font " + style.fontSize + " " + style.fontWeight')}
+${ok}`,
+      ),
+      act("Under 'Outline', click the dashed option."),
+      assert("'Cache' has a dashed outline and its name is larger and bold."),
+      act("Press Ctrl+Z (Cmd+Z on a Mac) three times."),
+      assert("'Cache' looks as it did at the start: a solid outline and its usual text."),
     ],
   },
 ];

@@ -19,7 +19,7 @@ export default function PresentBar() {
     <div
       role="toolbar"
       aria-label="Presentation"
-      className="pointer-events-auto absolute bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-xl bg-zinc-900/85 px-2 py-1.5 opacity-40 shadow-lg backdrop-blur transition-opacity focus-within:opacity-100 hover:opacity-100 pb-safe"
+      className="pointer-events-auto absolute bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-transparent bg-zinc-900/85 px-2 py-1.5 opacity-40 shadow-lg dark:border-white/20 dark:bg-zinc-700/90 dark:opacity-70 dark:focus-within:opacity-100 dark:hover:opacity-100 backdrop-blur transition-opacity focus-within:opacity-100 hover:opacity-100 pb-safe"
     >
       <button type="button" className={BUTTON} disabled={at <= 0} onClick={() => presentTab(-1)} aria-label="Previous tab" title="Previous tab (←)">
         ‹

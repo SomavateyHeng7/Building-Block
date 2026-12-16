@@ -13,6 +13,7 @@ import {
   useNodesInitialized,
   useReactFlow,
   useStore,
+  useStoreApi,
   type Connection,
   type EdgeChange,
   type OnBeforeDelete,
@@ -52,6 +53,8 @@ import { startEditingEdge } from "./edges/edgeEditing";
 import EdgeMenu, { closeEdgeMenu, openEdgeMenu } from "./edges/EdgeMenu";
 import CanvasMenu, { closeCanvasMenu, openCanvasMenu } from "./CanvasMenu";
 import { MAX_ZOOM, MIN_ZOOM, ZoomBar, ZoomKeys } from "./ZoomControls";
+
+const MULTI_SELECT_KEYS = ["Shift", "Meta", "Control"];
 import GrabHoles from "./edges/GrabHoles";
 import { l1Neighbours } from "@/lib/diagram/features/levelTools";
 import { requestDelete } from "../shared/deletePrompt";
@@ -61,7 +64,9 @@ import { Icon } from "../shared/Icon";
 import { PALETTE_DATA_FORMAT, type PaletteDragPayload } from "../Sidebar";
 import { useReadOnly } from "../shared/viewMode";
 import { usePresentation } from "../shared/presentation";
-import type { BlockColorKey, ConnectionSide, ContainerNodeData, DiagramNode } from "@/lib/diagram/types";
+import { useShiftHeld, useTrackShift } from "../shared/shiftKey";
+import { NEW_LINE_SIZE } from "@/lib/diagram/freeLine";
+import type { BlockColorKey, ConnectionSide, ContainerNodeData, DiagramNode, Position } from "@/lib/diagram/types";
 
 function subscribeWide(callback: () => void) {
   const query = window.matchMedia("(min-width: 768px)");
@@ -222,6 +227,23 @@ const edgeTypes = { connection: ConnectionEdge };
  * Decides how a batch of React Flow changes is recorded in undo history.
  * Returns null when the batch is only selection or size measurement — not an edit.
  */
+/** The axis a Shift-drag keeps to: the one it has moved further along, measured on the first dragged box. */
+function straightAxis(dragged: NodePositionChange[], start: Map<string, Position>): "x" | "y" | null {
+  const first = dragged.find((change) => start.has(change.id));
+  if (!first?.position) return null;
+  const from = start.get(first.id)!;
+  return Math.abs(first.position.x - from.x) >= Math.abs(first.position.y - from.y) ? "x" : "y";
+}
+
+/** Holds every dragged box to where it started across `axis`'s other direction. */
+function lockAxis(dragged: NodePositionChange[], start: Map<string, Position>, axis: "x" | "y") {
+  const other = axis === "x" ? "y" : "x";
+  for (const change of dragged) {
+    const from = start.get(change.id);
+    if (from && change.position) change.position = { ...change.position, [other]: from[other] };
+  }
+}
+
 function historyOptionsFor(changes: NodeChange[]): NodesChangeOptions | null {
   const resized = changes.filter((change) => change.type === "dimensions" && change.resizing !== undefined);
   if (resized.length) {
@@ -272,6 +294,8 @@ function InitialView() {
 }
 
 export default function Canvas() {
+  useTrackShift();
+  const shiftDown = useShiftHeld((state) => state.held);
   const diagram = useDiagramStore((state) => state.diagram);
   const presenting = usePresentation((state) => state.presenting);
   const selectedNodeIds = useDiagramStore((state) => state.selectedNodeIds);
@@ -299,9 +323,11 @@ export default function Canvas() {
   const resizeStart = useRef<ResizeStart | null>(null);
   // Alt while dragging moves freely, without snapping to other boxes.
   const altHeld = useRef(false);
+  const shiftHeld = useRef(false);
   useEffect(() => {
     const update = (event: KeyboardEvent | PointerEvent) => {
       altHeld.current = event.altKey;
+      shiftHeld.current = event.shiftKey;
     };
     window.addEventListener("keydown", update);
     window.addEventListener("keyup", update);
@@ -431,9 +457,20 @@ export default function Canvas() {
     [addConnection, addConnectedBlock, getNode, screenToFlowPosition],
   );
 
+  // The click that ends a resize isn't a click on the box: with Shift held (keeping its proportions) React Flow would
+  // read it as Shift-click and take the box out of the selection.
+  useEffect(() => {
+    const swallow = (event: MouseEvent) => {
+      if ((event.target as Element | null)?.closest?.(".react-flow__resize-control")) event.stopPropagation();
+    };
+    window.addEventListener("click", swallow, true);
+    return () => window.removeEventListener("click", swallow, true);
+  }, []);
+
   // Whether the click being handled was with Shift, Cmd or Ctrl: such a click adds a line to the selected ones, or
   // takes it out (`onEdgeClick`), rather than selecting just it. Noted before React Flow handles the click.
   const addingToSelection = useRef(false);
+  const flowStore = useStoreApi();
   useEffect(() => {
     const note = (event: MouseEvent) => {
       addingToSelection.current = event.shiftKey || event.metaKey || event.ctrlKey;
@@ -448,10 +485,12 @@ export default function Canvas() {
       const removed = changes.flatMap((change) => (change.type === "remove" ? [change.id] : []));
       if (removed.length) deleteConnections(removed);
       if (addingToSelection.current) return;
+      // A selection box also selects the lines between the boxes in it; picking one of those would clear the boxes.
+      if (flowStore.getState().userSelectionRect) return;
       const picked = changes.find((change) => change.type === "select" && change.selected);
       if (picked && picked.type === "select") setSelectedEdge(picked.id);
     },
-    [deleteConnections, setSelectedEdge],
+    [deleteConnections, setSelectedEdge, flowStore],
   );
 
   // Delete goes through the store, which prunes connections and records a single undo step. A container
@@ -481,6 +520,10 @@ export default function Canvas() {
     setSelectedEdge(null);
   }, [setSelection, setSelectedEdge]);
 
+  // Where the dragged boxes started (for Shift's straight moves), and the view before a Ctrl/⌘+drag that copies.
+  const dragStart = useRef<Map<string, Position>>(new Map());
+  const copyDrag = useRef<DiagramNode[] | null>(null);
+
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
       // Selection lives in the store; React Flow reports clicks, shift-clicks and box selection here.
@@ -503,7 +546,11 @@ export default function Canvas() {
         (change): change is NodePositionChange => change.type === "position" && !!change.dragging && !!change.position,
       );
       if (dragged.length) {
+        // Shift keeps the move straight, across or up and down, whichever it has gone further (as in Visio).
+        const lock = shiftHeld.current ? straightAxis(dragged, dragStart.current) : null;
+        if (lock) lockAxis(dragged, dragStart.current, lock);
         const guides = snapDrag(dragged, section.nodes, getZoom(), altHeld.current);
+        if (lock) lockAxis(dragged, dragStart.current, lock);
         if (guides) showGuides(guides);
       }
       // While resizing, sizes go to whole pixels, snap to other boxes (Alt to resize freely) and are measured.
@@ -524,7 +571,8 @@ export default function Canvas() {
         if (node) {
           if (resizeStart.current?.id !== node.id) resizeStart.current = { id: node.id, position: node.position, size: node.size };
           setResizing(true);
-          const guides = snapResizeChanges(changes, resizing[0], node, resizeStart.current, section.nodes, getZoom(), altHeld.current);
+          // Shift keeps the proportions (the handles do that): snapping to other boxes would break them.
+          const guides = snapResizeChanges(changes, resizing[0], node, resizeStart.current, section.nodes, getZoom(), altHeld.current || shiftHeld.current);
           showGuides(guides);
         }
       } else if (changes.some((change) => change.type === "dimensions" && change.resizing === false)) {
@@ -550,11 +598,17 @@ export default function Canvas() {
   // A component on its own, with no connections yet, can be dropped on a line to go in the middle of it. Only
   // those: one already wired in is being rearranged, and splitting a line under it would surprise.
   const handleNodeDragStart: OnNodeDrag = useCallback(
-    (_event, node, dragged) => {
-      const free = dragged.length === 1 && node.type === "block" && !(section.edges ?? []).some((edge) => edge.source === node.id || edge.target === node.id);
+    (event, node, dragged) => {
+      dragStart.current = new Map(dragged.map((moved) => [moved.id, { ...moved.position }]));
+      // Ctrl+drag (⌘ on a Mac) leaves a copy where it's dropped, as in Visio; the boxes as they were are kept.
+      const copying = !readOnly && (event.ctrlKey || event.metaKey);
+      copyDrag.current = copying ? section.nodes : null;
+      document.body.classList.toggle("bb-drag-copy", copying);
+      const free =
+        !copying && dragged.length === 1 && node.type === "block" && !(section.edges ?? []).some((edge) => edge.source === node.id || edge.target === node.id);
       setSpliceDrag(free ? node.id : null);
     },
-    [section.edges],
+    [section.edges, section.nodes, readOnly],
   );
 
   const handleNodeDrag: OnNodeDrag = useCallback(
@@ -577,12 +631,27 @@ export default function Canvas() {
       clearGuides();
       const { dragging, edgeId } = useSplice.getState();
       setSpliceDrag(null);
+      const before = copyDrag.current;
+      const start = dragStart.current;
+      copyDrag.current = null;
+      dragStart.current = new Map();
+      document.body.classList.remove("bb-drag-copy");
+      const key = historyKey("move", dragged.map((moved) => moved.id));
+      if (before) {
+        const movedAtAll = dragged.some((moved) => {
+          const from = start.get(moved.id);
+          return !from || from.x !== Math.round(moved.position.x) || from.y !== Math.round(moved.position.y);
+        });
+        if (movedAtAll) useDiagramStore.getState().dragCopy(before, dragged.map((moved) => moved.id), { coalesceKey: key });
+        return;
+      }
       const current = fromFlowNodes(flowNodes, section.nodes);
+      // Where the boxes are in the diagram, not React Flow's own drag positions: those leave out snapping and a
+      // Shift-drag's straight line.
       const nodes = dropIntoContainers(
         current,
-        dragged.map((node) => ({ id: node.id, position: node.position })),
+        dragged.map((node) => ({ id: node.id, position: current.find((placed) => placed.id === node.id)?.position ?? node.position })),
       );
-      const key = historyKey("move", dragged.map((moved) => moved.id));
       // Same key as the drag itself, so the move, the re-parent and the split undo together.
       if (!nodes.every((moved, index) => moved === current[index])) setActiveSectionNodes(nodes, { coalesceKey: key });
       if (dragging === node.id && edgeId) spliceConnection(edgeId, node.id, { coalesceKey: key });
@@ -614,7 +683,9 @@ export default function Canvas() {
               ? { width: 160, height: 32 }
               : payload.kind === "legend"
                 ? { width: 200, height: 60 }
-                : { width: 140, height: 56 };
+                : payload.kind === "line"
+                  ? NEW_LINE_SIZE
+                  : { width: 140, height: 56 };
 
       const target = containerAt(section.nodes, point);
       const insets = target ? containerInsets(target.node.data as ContainerNodeData) : null;
@@ -632,6 +703,10 @@ export default function Canvas() {
       }
       if (payload.kind === "legend") {
         useDiagramStore.getState().addLegendBox(position, target?.node.id ?? null);
+        return;
+      }
+      if (payload.kind === "line") {
+        useDiagramStore.getState().addFreeLine(position, target?.node.id ?? null);
         return;
       }
       if (payload.kind === "text") addText(position, undefined, target?.node.id ?? null);
@@ -756,6 +831,13 @@ export default function Canvas() {
       // size at any zoom, and sit on lines drawn side by side.
       edgesReconnectable={false}
       selectionMode={SelectionMode.Partial}
+      // Shift-drag on empty canvas draws a selection box, as before, but no longer takes presses on boxes and
+      // handles: React Flow's selection key starts a box wherever it's pressed, so Shift couldn't start a drag (to
+      // keep it straight) or a resize (to keep proportions). With Shift held, dragging the canvas selects instead of
+      // panning, and only from the canvas itself.
+      selectionKeyCode={null}
+      selectionOnDrag={shiftDown}
+      panOnDrag={!shiftDown}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
       minZoom={MIN_ZOOM}
@@ -763,12 +845,15 @@ export default function Canvas() {
       // Boxes keep their place in front or behind when selected, as in Visio, so Bring to front and Send to back
       // show at once instead of after the selection is cleared.
       elevateNodesOnSelect={false}
+      // Shift-click adds a box to the selection or takes it out, as it does a line (and as the panel says), besides
+      // React Flow's Cmd (Mac) or Ctrl. Shift-dragging on the canvas still draws a selection box.
+      multiSelectionKeyCode={MULTI_SELECT_KEYS}
       onlyRenderVisibleElements={!renderEverything}
     >
       <InitialView />
       <Background gap={16} />
       <PixelGuides />
-      <ZoomBar />
+      {!presenting && <ZoomBar />}
       <ZoomKeys />
       {wide && !presenting && <MiniMap pannable zoomable />}
       {section.nodes.length === 0 && (

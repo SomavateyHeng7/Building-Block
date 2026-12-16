@@ -59,6 +59,12 @@ Responsibilities, top to bottom:
 | Ctrl/⌘+Z, Ctrl/⌘+Shift+Z or Ctrl/⌘+Y | Undo, redo | EditorApp |
 | Ctrl/⌘+Shift+] / [ | Bring the selection to the front / send it to the back (`restackSelection`); read by `event.code`, since Shift changes the character | EditorApp |
 | F2 | Rename the selected box (edit a text box), or type a selected line's caption (Visio's Edit text) | EditorApp |
+| Ctrl+H | Find and replace (`SearchDialog`, `features/replace.ts`): Ctrl on every system, since ⌘+H hides the browser on a Mac; not in View | EditorApp |
+| Ctrl/⌘+Shift+C / V | Copy a box's or line's style, then paste it onto every selected box and line (`copyStyle` / `pasteStyle`, `features/formatPainter.ts`) | EditorApp |
+| Ctrl/⌘ + drag a box | Leaves a copy where it's dropped and the original where it was (`dragCopy`, one undo step with the drag; the clipboard is left alone) | Canvas |
+| Shift during a drag | Keeps the move straight, along the axis it has gone further (`straightAxis`/`lockAxis` in Canvas, applied before and after snapping) | Canvas |
+| Shift + resize | Keeps the proportions (React Flow's `keepAspectRatio`, fed by `shared/shiftKey.ts`); snapping to other boxes is off meanwhile | Canvas, nodes |
+| Shift+Enter while renaming a component | A new line in its name (`whitespace-pre-line` on the box; Enter finishes; `tidyName` drops blank lines) | BlockNode, PropertiesPanel |
 | Ctrl/⌘ + / −, Ctrl/⌘+0 | Zoom in, out, to 100% (instead of the browser zooming the page) | `ZoomKeys` in Canvas |
 | Shift+1 / Shift+2 | Fit everything / fit the selection | `ZoomKeys` in Canvas |
 | F5 | Present (see [presentation mode](#presentation-mode--sharedpresentationts-presentbartsx)); in a presentation, the arrow keys, Page Up/Down, Space, Home and End move between tabs, and Esc or F5 stop | EditorApp |
@@ -166,6 +172,7 @@ and every change React Flow reports is turned into a store action.
 | `onPaneClick` | Clears the selection. |
 | `onNodeContextMenu`, `onSelectionContextMenu`, `onPaneContextMenu` | Open `CanvasMenu` (below). Right-clicking a box that isn't selected selects it alone; on a selected one the selection stays. From the keyboard (context-menu key, Shift+F10) the menu opens by the box. Not in view mode. |
 | `elevateNodesOnSelect={false}` | A selected box keeps its place in front or behind, as in Visio. React Flow's default lifts a selected box above everything, which made Send to back look like it did nothing until the selection was cleared. |
+| `multiSelectionKeyCode={["Shift", "Meta", "Control"]}` | Shift-click adds a box to the selection or takes it out, as it does a line, besides React Flow's Cmd (Mac) / Ctrl. React Flow's default left Shift out, though the details panel told people to Shift-click. Shift-dragging on the empty canvas still draws a selection box (`selectionKeyCode`). |
 | `ZoomBar` instead of `<Controls />` | −, the zoom as a percentage (a menu of 50–200%, Fit everything, Fit selection), +, fit. React Flow's controls didn't show the zoom. |
 | `onDragOver` / `onDrop` | Palette drag-and-drop: drops a container centred on the cursor, or a component into the top-most container under the cursor (`findContainerAtPoint`), kept clear of its header. |
 | No grid snap | Drags move to whole pixels and snap to other boxes' edges and middles within 6 screen px (`snapDrag` + `guides.ts`), drawing pink alignment guides, orange px gaps and an x/y readout; Alt moves freely. Resizes snap the same way (`snapResizeChanges` + `snapResize`) and show W × H. |
@@ -174,6 +181,18 @@ and every change React Flow reports is turned into a store action.
 | `colorMode` | Follows the app theme once mounted (avoids a hydration flash). |
 | `<MiniMap>` | Only at ≥768px wide (`useIsWide` via `matchMedia`): on a phone it would cover the canvas. |
 
+### Shift, selection boxes and the canvas
+
+React Flow's `selectionKeyCode` (Shift) starts a selection box from a press *anywhere*, boxes and handles included,
+so a Shift-first drag or resize never reached them. Instead, while Shift is held (`useShiftHeld`), the canvas uses
+`selectionOnDrag` without `panOnDrag`: dragging the empty canvas draws a selection box (as before), and presses on boxes
+and handles work, so Shift can keep a drag straight or a resize in proportion. A selection box also selects the lines
+between the boxes in it; `handleEdgesChange` ignores those while the box is drawn, since picking a line clears the
+selected boxes (box-selecting connected components used to leave nothing selected). The click that ends a resize is
+stopped before React Flow sees it, so Shift held through a resize doesn't Shift-click the box out of the selection.
+At drop, positions are read from the diagram, not React Flow's own drag positions, which leave out snapping and the
+straight line.
+
 ### Right-click menus — `CanvasMenu.tsx`, `EdgeMenu.tsx`, `shared/ContextMenu.tsx`
 
 As in Visio, right-clicking is the quickest way to what you do to a shape, and every item shows its shortcut so the
@@ -181,11 +200,12 @@ menu teaches them. All three menus share `ContextMenu` (kept inside the window, 
 Esc gives focus back, closed by pressing elsewhere, the wheel, resizing or leaving the window).
 
 - **A box or the selection:** Open internal design (a component on a tab), Rename / Edit text (one box; F2), Details
-  (shows the details panel), Cut, Copy, Paste here, Duplicate, Bring to front, Send to back, Group in container,
+  (shows the details panel), Cut, Copy, Paste here, Duplicate, Copy style, Paste style, Bring to front, Send to back,
+  Rotate right / left (components: `rotateNodes`), Group in container,
   Ungroup, Fit to contents and Tidy layout (a container), Zoom to this, Delete (through `requestDelete`, so a container's
   components are asked about).
-- **The empty canvas:** Paste here, Add component / container / text here (centred on the pointer), Select all, Fit
-  everything.
+- **The empty canvas:** Paste here, Add component / container / text / line / legend box here (centred on the
+  pointer; a line starts there), Select all, Fit everything.
 - **Paste here** is `paste(at)`: the top-left of what was copied goes at the point, and boxes not copied with their
   container are dropped into whatever container is under them (`dropIntoContainers`), in one undo step.
 - **Front and back** (`restackNodes` in `layout.ts`, tested): *front* sets `zIndex` above every box on the canvas, so a
@@ -254,6 +274,42 @@ The left panel's **Flowchart** section is draw.io's Flowchart palette: process, 
 outline as an SVG path). Drag one in or click it. It comes in at its usual size, coloured by the legend category named
 for it ("Decision", "Start / end"…), else the one for steps, else the first. **Shape** in the details panel switches
 any component between them. Mermaid code exports draw them as Mermaid's nearest shapes.
+
+### Basic shapes, rotation, text and outline
+
+**Basic shapes** under it are Visio's: ellipse, triangle, hexagon, star, block arrow, callout, cloud and note
+(`BASIC_SHAPES`), drawn the same way, so they take colours, names, icons and connections like any component. They're
+for pictures (a cloud for the internet), so they don't make a tab a flowchart (no quick-add decision). **Rotate** in
+the details panel or the right-click menu turns components a quarter about their middles (`rotateNodes`): the box
+swaps width and height and a drawn shape turns inside it, with its name upright, so a block arrow can point any way.
+The panel's **Text** (colour, size, bold, italic) and **Outline** (colour, solid or dashed) set a component's look
+(`updateBlockStyle`, one undo step for many components); the format painter carries them. Rotation has no shortcut:
+Visio's Ctrl+L and Ctrl+R are the browser's address bar and reload.
+
+### Line ends — `lineEnds.ts`
+
+A line's **Line ends** (panel) pick the mark at each end from Visio's set: arrows (filled, open, a circle), UML's
+hollow triangle and diamonds, and the crow's foot marks for data models (one, only one, zero or one, many, one or
+many, zero or many). Filled and open arrows stay React Flow's markers, so existing lines look as they did; the rest
+are SVG markers of the line's own (`LineEndMarkers` in `ConnectionEdge.tsx`), in its colour, with hollow marks filled
+with the canvas colour. Choosing **Arrows** (one way, both, none) or **Arrowheads** puts both ends back to plain
+arrows. draw.io's arrows, ER ends and diamonds come in as these marks.
+
+### Gluing an end to a point on a side
+
+Drop a dragged line end within 10 px of a box's side, away from its middle dot, and it joins there (Visio's glue to
+a point), in eighths of the side so lines line up (`catchEnd` → `sourceAt` / `targetAt`). The point stays the same
+fraction of the side as the box moves or resizes; such a line no longer follows the facing sides round. Dropped on
+the middle dot, or on the box itself, it goes back to the middle.
+
+### Free lines — `nodes/FreeLineNode.tsx`, `freeLine.ts`
+
+**Line** in the palette (also on the canvas menu) adds a line joined to nothing, for pointing at things, dividers and
+callouts: a text box with `line` set, drawn corner to corner across its box. Selected, a blue dot at each end drags
+that end anywhere (`placeFreeLine`, one undo step per drag; Shift keeps it level, upright or at 45°). Drag the line to
+move it; double-click (or F2) to write a caption on it. Only the line takes clicks (`.bb-free-line`): the rest of a
+slanting line's box lets clicks through to what's under it. Its panel has the caption, line ends, solid or dashed,
+colour and thickness.
 
 ## `SequenceCanvas.tsx` — sequence tabs
 
@@ -445,8 +501,9 @@ See the [decision log](17-decision-log.md#import-drawio-for-architecture-mermaid
 
 ## `Sidebar.tsx` — the palette
 
-Sections: **Containers**, **Text** (a text box, T), **Components** (one per legend entry) and **Flowchart** (the
-shapes from `shapes.ts`, drawn by `ShapeIcon`, see [flowchart shapes](#flowchart-shapes)). Each item is draggable (`dataTransfer` type
+Sections: **Containers**, **Text** (a text box, T; a legend box; a free line), **Components** (one per legend
+entry), **Flowchart** (the shapes from `shapes.ts`, drawn by `ShapeIcon`, see [flowchart shapes](#flowchart-shapes))
+and **Basic shapes**. Each item is draggable (`dataTransfer` type
 `application/building-block-node`, JSON payload) **and** clickable/Enter/Space to add. **Why both:** touch screens
 can't drag from a list into React Flow reliably, so a tap adds at the centre of what's on screen (or into the
 selected container, below its lowest component via `nextSlotInContainer`). On small screens adding closes the
@@ -461,12 +518,13 @@ panel is showing (`PanelTitle`'s `action`).
 
 | Selection | Panel | Contents |
 | --- | --- | --- |
-| A connection | **Connection** | From → To (click to select either end), What flows, Protocol, Description, Arrows (one way / both / none), Line (solid / dashed), **Colour and thickness** (colour picker, Thin / Normal / Thick / Heavy), **Arrowheads** (filled / open), Reverse, Delete. With several lines selected, arrows, route, sides, line, colour, thickness and arrowheads change them all (`updateConnections`, one undo step); the text fields are the line clicked. |
-| Several nodes | **N items selected** | Align (6), Distribute & size (4), Color all, then with two or more components **Technology, Owner, Shape and Icon for all of them** (`updateComponents`: a field shows the shared value, or says "Mixed"; what's set goes to every selected component, other boxes untouched), Grouping (Group in container; Ungroup when a container is involved), Duplicate, Delete all |
+| A connection | **Connection** | From → To (click to select either end), What flows, Protocol, Description, Arrows (one way / both / none), Line (solid / dashed), **Colour and thickness** (colour picker, Thin / Normal / Thick / Heavy), **Arrowheads** (filled / open), **Line ends** (start and end marks, see [line ends](#line-ends--lineendsts)), Reverse, Delete. With several lines selected, arrows, route, sides, line, colour, thickness and arrowheads change them all (`updateConnections`, one undo step); the text fields are the line clicked. |
+| Several nodes | **N items selected** | Align (6), Distribute & size (4), Color all, then with two or more components **Technology, Owner, Shape and Icon for all of them** (`updateComponents`: a field shows the shared value, or says "Mixed"; what's set goes to every selected component, other boxes untouched), Text, Outline and Rotate for all the components, Grouping (Group in container; Ungroup when a container is involved), Duplicate, Delete all |
 | Nothing (on a tab) | **Diagram** | Show technology and Show step numbers switches, **Flow** (Number in flow order, Tidy left to right, Tidy top to bottom; tidy is one undo step and refits the view), **On this canvas** (counts, and categories that select their items), Fit all containers (if any are nested), a how-to hint |
+| A free line | **Line** | Caption, Line ends (start, end), Line (solid / dashed), Colour and thickness, Comments, Delete |
 | A text box | **Text box** (or **Legend box**) | Text (a legend box's Title), Shows (legend box: categories used here, or every one), Size (10–48 px), Bold, Align, Position & size, Comments, Delete |
 | Nothing (in an internal design) | **Internal design** | The component it belongs to, its technology and description, **its connections at L1** (click to go to the neighbour; ✓ when drawn here), Add L1 neighbours as context, Back, then the same as on a tab |
-| One node | **Component** / **Container** | "In *container*" link, Label (blank → default on blur), **Position & size** (X, Y, W, H in whole px, relative to the container for a component in one; arrow keys step 1, Shift 10; `setNodeGeometry` grows the container to keep it inside), Color (legend swatches), **Shape** (components: the seven flowchart shapes), Icon (components only: None plus the built-in set), Technology (components only), Owner, Description, Notes (grows with the text; + Assumption / Risk / Open question / Decision starters), then: Connections (list + "Connect to…" picker, with Components and Containers groups; containers have it too) and **Internal design (L2)** for components on a tab; Header, Outline and Layout (Tidy, Fit, Ungroup) for containers; Group in container (components not in one); Delete |
+| One node | **Component** / **Container** | "In *container*" link, Label (blank → default on blur), **Position & size** (X, Y, W, H in whole px, relative to the container for a component in one; arrow keys step 1, Shift 10; `setNodeGeometry` grows the container to keep it inside), Color (legend swatches), **Shape** (components: the seven flowchart shapes and eight basic shapes), **Text**, **Outline** and **Rotate** (components), Icon (components only: None plus the built-in set), Technology (components only), Owner, Description, Notes (grows with the text; + Assumption / Risk / Open question / Decision starters), then: Connections (list + "Connect to…" picker, with Components and Containers groups; containers have it too) and **Internal design (L2)** for components on a tab; Header, Outline and Layout (Tidy, Fit, Ungroup) for containers; Group in container (components not in one); Delete |
 
 **Why "Connect to…" exists as well as dragging:** dragging between small handles is hard on touch screens and for
 keyboard users. The picker suggests sensible sides with `suggestConnectionSides` (the sides facing each other).
@@ -492,10 +550,11 @@ canvas's right-click menu, or **Show on canvas** in the Legend panel (to the rig
 ## Presentation mode — `shared/presentation.ts`, `PresentBar.tsx`
 
 As Visio's: **F5** (instead of reloading the page, which would lose unsaved work) or the toolbar's ▶ button. The
-browser goes full screen where it allows; the toolbar, tabs, panels and minimap go, the view is read-only, the
-selection is cleared, an internal design closes to its tab, and every tab is fitted whole (again when the screen size
-changes). ← → ↑ ↓, Page Up / Down, Space, Home and End move between tabs (navigation, not edits); a faint bar at the
-bottom shows the tab and its number, back, next and Exit. Esc, F5 again, Exit or leaving full screen stops it.
+browser goes full screen where it allows; the toolbar, tabs, panels, zoom bar and minimap go, the view is read-only,
+an internal design closes to its tab, the selection is cleared (after closing the design, which selects its component),
+and every tab is fitted whole, again when the screen size changes: a canvas by its view (`InitialView` in `Canvas.tsx`),
+a sequence sheet by its zoom, up to 2× (`SequenceCanvas.tsx`; the zoom chosen before comes back afterwards). ← → ↑ ↓, Page Up / Down, Space, Home and End move between tabs (navigation, not edits); a faint bar at the
+bottom (a little stronger, with an outline, in dark mode) shows the tab and its number, back, next and Exit. Esc, F5 again, Exit or leaving full screen stops it.
 Ctrl/⌘+S still saves. Screen state only: nothing in the file changes.
 
 ## `LegendPanel.tsx` — categories

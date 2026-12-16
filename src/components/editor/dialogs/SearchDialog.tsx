@@ -2,7 +2,9 @@
 
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useDialogFocus } from "../shared/useDialogFocus";
-import { useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
+import { countMatches } from "@/lib/diagram/features/replace";
+import { toast } from "@/lib/editor/toast";
 import { highlightWords, prepareSearch, searchDiagram, searchWords, type SearchResult } from "@/lib/diagram/features/search";
 import { goTo } from "../canvas/canvasFocus";
 import { Icon } from "../shared/Icon";
@@ -36,11 +38,44 @@ const KIND_LABEL: Record<SearchResult["kind"], string> = {
  * Find anything in the diagram (Ctrl/⌘+F): every tab and internal design. Arrow keys move through the
  * results; Enter or a click opens the tab it's on, selects it and zooms to it.
  */
-export default function SearchDialog({ onClose }: { onClose: () => void }) {
+export default function SearchDialog({
+  onClose,
+  replacing: startReplacing = false,
+  canReplace = true,
+}: {
+  onClose: () => void;
+  /** Opened with Ctrl+H: the Replace row shows straight away. */
+  replacing?: boolean;
+  /** Off in View mode, where nothing can change. */
+  canReplace?: boolean;
+}) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef);
   const diagram = useDiagramStore((state) => state.diagram);
   const [query, setQuery] = useState("");
+  const [replacing, setReplacing] = useState(startReplacing && canReplace);
+  const [replacement, setReplacement] = useState("");
+  const [matchCase, setMatchCase] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
+  const [thisTabOnly, setThisTabOnly] = useState(false);
+  const activeSectionId = useDiagramStore((state) => getActiveSection(state.diagram).id);
+  const replaceText = useDiagramStore((state) => state.replaceText);
+  const replaceOptions = { matchCase, wholeWord, ...(thisTabOnly ? { sectionId: activeSectionId } : {}) };
+  // Replace matches the text exactly as typed (Find matches words in any order), so it counts on its own.
+  const matches = useMemo(
+    () => (replacing && deferredQueryOf(query) ? countMatches(diagram, query.trim(), { matchCase, wholeWord, ...(thisTabOnly ? { sectionId: activeSectionId } : {}) }) : 0),
+    [replacing, query, diagram, matchCase, wholeWord, thisTabOnly, activeSectionId],
+  );
+
+  function replaceAll() {
+    const find = query.trim();
+    if (!find || !matches) return;
+    const count = replaceText(find, replacement, replaceOptions);
+    toast.success(`Replaced ${count} ${count === 1 ? "match" : "matches"}`, {
+      action: { label: "Undo", onClick: () => useDiagramStore.getState().undo() },
+    });
+    onClose();
+  }
   const [active, setActive] = useState(0);
   const listId = useId();
   const list = useRef<HTMLUListElement>(null);
@@ -117,6 +152,61 @@ export default function SearchDialog({ onClose }: { onClose: () => void }) {
             Esc
           </kbd>
         </div>
+        {canReplace && !replacing && (
+          <button
+            type="button"
+            className="self-end px-4 pt-1 text-xs text-blue-600 hover:underline dark:text-blue-400"
+            onClick={() => setReplacing(true)}
+            title="Replace (Ctrl+H)"
+          >
+            Replace…
+          </button>
+        )}
+        {replacing && (
+          <div role="group" aria-label="Replace" className="flex flex-col gap-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+            <div className="flex items-center gap-2">
+              <input
+                aria-label="Replace with"
+                placeholder="Replace with…"
+                className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-transparent px-2 py-1.5 text-base outline-none focus:border-blue-500 sm:text-sm dark:border-zinc-700"
+                value={replacement}
+                onChange={(event) => setReplacement(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") onClose();
+                  else if (event.key === "Enter") {
+                    event.preventDefault();
+                    replaceAll();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+                disabled={!matches}
+                onClick={replaceAll}
+              >
+                Replace all
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-600 dark:text-zinc-400">
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={matchCase} onChange={(event) => setMatchCase(event.target.checked)} />
+                Match case
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={wholeWord} onChange={(event) => setWholeWord(event.target.checked)} />
+                Whole words
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={thisTabOnly} onChange={(event) => setThisTabOnly(event.target.checked)} />
+                This tab only
+              </label>
+              <span className="ml-auto tabular-nums" aria-live="polite">
+                {query.trim() ? `${matches} ${matches === 1 ? "match" : "matches"} to replace` : "Type what to find above"}
+              </span>
+            </div>
+          </div>
+        )}
         {query.trim() && (
           <p className="sr-only" aria-live="polite">
             {results.length ? `${results.length} found` : "Nothing found"}
@@ -166,4 +256,9 @@ export default function SearchDialog({ onClose }: { onClose: () => void }) {
       </div>
     </div>
   );
+}
+
+/** Whether there's anything typed to replace. */
+function deferredQueryOf(query: string): boolean {
+  return query.trim().length > 0;
 }

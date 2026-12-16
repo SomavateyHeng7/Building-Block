@@ -1,9 +1,10 @@
 "use client";
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { BaseEdge, EdgeLabelRenderer, Position as Side, useReactFlow, useStore, useStoreApi, type EdgeProps } from "@xyflow/react";
+import { BaseEdge, EdgeLabelRenderer, EdgeText, Position as Side, useReactFlow, useStore, useStoreApi, type EdgeProps } from "@xyflow/react";
 import { EdgeCommentMarker } from "../nodes/CommentMarker";
-import { connectionPath, type FlowEdge, type FlowNode } from "@/lib/diagram/layout/flowAdapter";
+import { connectionPath, type EdgeMarks, type FlowEdge, type FlowNode } from "@/lib/diagram/layout/flowAdapter";
+import { markShapes } from "@/lib/diagram/lineEnds";
 import { lineHits, moveMiddleRun, roundedPath, routeAround, samplePath } from "@/lib/diagram/layout/avoid";
 import { applyEndRuns, applyRuns, followRun, movableRuns, runsBetween, snapRun, stepCorners } from "@/lib/diagram/layout/runs";
 import { getActiveSection, selectedEdgeIdsOf, useDiagramStore } from "@/lib/diagram/store";
@@ -138,6 +139,8 @@ function outward(side: Side): Position {
 
 /** How far (screen px) a dragged end catches a box's dot, as when drawing a line (`connectionRadius`). */
 const CATCH_RADIUS = 36;
+/** How close (screen px) to a box's side a dragged end glues to that point of the side. */
+const SIDE_REACH = 10;
 /** Half a handle's size on screen, kept between a handle and the caption. */
 const HANDLE_ROOM = 12;
 
@@ -153,6 +156,8 @@ const END_HANDLE_OUT = 10;
 interface EndCatch {
   nodeId: string;
   side: ConnectionSide | null;
+  /** Where along `side` it joins, 0–1, when it's dropped on the side away from its middle dot (Visio's glue to a point). */
+  along?: number;
   /** Where the line would end, in canvas coordinates. */
   at: Position;
 }
@@ -211,6 +216,62 @@ const nextGroupKey = (id: string) => `lines:${id}:${++groupDrags}`;
  * The line itself, with a hop wherever it crosses another line and is the one that hops (`layout/hops.ts`).
  * `corners` is the line's corners as JSON (points along it for a curve, which is hopped over but doesn't hop).
  */
+/** A box's size as "width×height", so a line only redraws when the size of a box it joins changes. */
+function boxSize(node: { measured: { width?: number; height?: number } } | undefined): string {
+  return node ? `${node.measured.width ?? 0}x${node.measured.height ?? 0}` : "0x0";
+}
+
+/** How far from its side's middle an end glued `at` (0–1) along the side is drawn. */
+function alongSide(side: Side, at: number, size: string): Position {
+  const [width, height] = size.split("x").map(Number);
+  return side === "top" || side === "bottom" ? { x: (at - 0.5) * width, y: 0 } : { x: 0, y: (at - 0.5) * height };
+}
+
+/**
+ * The marks at a line's ends that React Flow's arrows can't draw (crow's foot, diamonds, a hollow triangle, a
+ * circle), as SVG markers of this line's own, so each takes the line's colour. Drawn tip-first at the box's side.
+ */
+function LineEndMarkers({ id, marks }: { id: string; marks: EdgeMarks }) {
+  const stroke = Math.max(1.25, marks.width) / marks.scale;
+  return (
+    <defs>
+      {(["start", "end"] as const).map((which) => {
+        const mark = marks[which];
+        if (!mark) return null;
+        return (
+          <marker
+            key={which}
+            id={endMarkerId(id, which)}
+            viewBox="-24 -12 28 24"
+            refX={0}
+            refY={0}
+            markerWidth={28 * marks.scale}
+            markerHeight={24 * marks.scale}
+            markerUnits="userSpaceOnUse"
+            orient="auto-start-reverse"
+          >
+            {markShapes(mark).map((shape, index) => (
+              <path
+                key={index}
+                d={shape.d}
+                fill={shape.fill === "line" ? marks.color : shape.fill === "paper" ? marks.paper : "none"}
+                stroke={marks.color}
+                strokeWidth={stroke}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            ))}
+          </marker>
+        );
+      })}
+    </defs>
+  );
+}
+
+function endMarkerId(id: string, which: "start" | "end"): string {
+  return `bb-end-${id.replace(/[^\w-]/g, "_")}-${which}`;
+}
+
 function HoppedEdge({
   id,
   corners,
@@ -254,12 +315,32 @@ function ConnectionEdgeComponent({
   const [endDrag, setEndDrag] = useState<EndDrag | null>(null);
   // Only while it's still the selected connection: clicking elsewhere, or another view, ends it.
   const editing = useEdgeEditing((state) => state.id === id) && !!selected && !readOnly;
+  // The level React Flow draws this line at (lines joining boxes in containers are raised with them), for its caption.
+  const layer = useStore((state) => {
+    const z = (nodeId: string) => {
+      const node = state.nodeLookup.get(nodeId);
+      return node?.parentId ? node.internals.z : 0;
+    };
+    return (state.edgeLookup.get(id)?.zIndex ?? 0) + Math.max(z(source), z(target));
+  });
 
   const bend = data?.bend;
   const runs = data?.runs;
   const shape = data?.shape ?? "step";
-  // Lines that would lie on top of each other are drawn side by side (see parallelShifts).
-  const shift = data?.shift;
+  // Lines that would lie on top of each other are drawn side by side (see parallelShifts); an end glued to a point
+  // along its side is drawn there instead.
+  const sourceAt = data?.sourceAt;
+  const targetAt = data?.targetAt;
+  const sourceBox = useStore((state) => boxSize(state.nodeLookup.get(source)));
+  const targetBox = useStore((state) => boxSize(state.nodeLookup.get(target)));
+  const spread = data?.shift;
+  const shift = useMemo(() => {
+    if (sourceAt === undefined && targetAt === undefined) return spread;
+    return {
+      source: sourceAt === undefined ? (spread?.source ?? { x: 0, y: 0 }) : alongSide(sourcePosition, sourceAt, sourceBox),
+      target: targetAt === undefined ? (spread?.target ?? { x: 0, y: 0 }) : alongSide(targetPosition, targetAt, targetBox),
+    };
+  }, [spread, sourceAt, targetAt, sourcePosition, targetPosition, sourceBox, targetBox]);
   const flowStore = useStoreApi();
   // A component being dragged to go in a line isn't gone around (or it could never be dropped on one), and the
   // line it would go in is highlighted.
@@ -506,7 +587,7 @@ function ConnectionEdgeComponent({
   }
 
   /** Starts dragging the caption, when the press is on it. */
-  function startLabelDrag(event: ReactPointerEvent<SVGGElement>) {
+  function startLabelDrag(event: ReactPointerEvent<SVGSVGElement>) {
     if (!draggable || event.button !== 0 || !(event.target as Element).closest(".react-flow__edge-textwrapper")) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -531,6 +612,26 @@ function ConnectionEdgeComponent({
     const fixed = end === "source" ? target : source;
     const flow = (event.currentTarget as Element).closest(".react-flow");
     if (!flow) return null;
+    // Close to a box's side, it glues to that point of it, in eighths so lines line up; halfway is the side's dot.
+    for (const element of flow.querySelectorAll<HTMLElement>(".react-flow__node")) {
+      const nodeId = element.dataset.id;
+      if (!nodeId || nodeId === fixed || element.classList.contains("react-flow__node-text")) continue;
+      const box = element.getBoundingClientRect();
+      const sides: { side: ConnectionSide; gap: number; along: number }[] = [
+        { side: "top", gap: Math.abs(event.clientY - box.top), along: (event.clientX - box.left) / box.width },
+        { side: "bottom", gap: Math.abs(event.clientY - box.bottom), along: (event.clientX - box.left) / box.width },
+        { side: "left", gap: Math.abs(event.clientX - box.left), along: (event.clientY - box.top) / box.height },
+        { side: "right", gap: Math.abs(event.clientX - box.right), along: (event.clientY - box.top) / box.height },
+      ];
+      const near = sides.filter((candidate) => candidate.gap <= SIDE_REACH && candidate.along > 0.04 && candidate.along < 0.96).sort((a, b) => a.gap - b.gap)[0];
+      if (!near) continue;
+      const along = Math.min(1, Math.max(0, Math.round(near.along * 8) / 8));
+      const horizontal = near.side === "top" || near.side === "bottom";
+      const point = horizontal
+        ? { x: box.left + along * box.width, y: near.side === "top" ? box.top : box.bottom }
+        : { x: near.side === "left" ? box.left : box.right, y: box.top + along * box.height };
+      return { nodeId, side: near.side, at: screenToFlowPosition(point), ...(along !== 0.5 ? { along } : {}) };
+    }
     let best: EndCatch | null = null;
     let distance = CATCH_RADIUS;
     for (const handle of flow.querySelectorAll<HTMLElement>(".react-flow__node .react-flow__handle")) {
@@ -561,13 +662,18 @@ function ConnectionEdgeComponent({
       sourceSide: (sourceHandleId ?? undefined) as ConnectionSide | undefined,
       targetSide: (targetHandleId ?? undefined) as ConnectionSide | undefined,
     };
+    // Dropped on a box, both ends go to the facing sides' middles; on a side, the other end stays where it joins.
     const sides = !caught.side
       ? suggestConnectionSides(getActiveSection(useDiagramStore.getState().diagram).nodes, nextSource, nextTarget)
       : end === "source"
-        ? { ...kept, sourceSide: caught.side }
-        : { ...kept, targetSide: caught.side };
+        ? { ...kept, sourceSide: caught.side, sourceAt: caught.along, targetAt: data?.targetAt }
+        : { ...kept, targetSide: caught.side, sourceAt: data?.sourceAt, targetAt: caught.along };
     const unchanged =
-      nextSource === source && nextTarget === target && sides.sourceSide === kept.sourceSide && sides.targetSide === kept.targetSide;
+      nextSource === source &&
+      nextTarget === target &&
+      sides.sourceSide === kept.sourceSide &&
+      sides.targetSide === kept.targetSide &&
+      ("sourceAt" in sides ? sides.sourceAt === data?.sourceAt && sides.targetAt === data?.targetAt : !data?.sourceAt && !data?.targetAt);
     if (!unchanged) reconnectConnection(id, { source: nextSource, target: nextTarget, ...sides });
   }
 
@@ -724,34 +830,48 @@ function ConnectionEdgeComponent({
               />
             ))}
       </g>
-      <g
-        className={draggable ? "bb-caption-movable" : undefined}
-        style={endDrag ? { opacity: 0.3 } : undefined}
-        onPointerDown={startLabelDrag}
-        onPointerMove={moveDrag}
-        onPointerUp={finishDrag}
-        onPointerCancel={finishDrag}
-      >
+      {data?.marks && <LineEndMarkers id={id} marks={data.marks} />}
+      <g className={draggable ? "bb-caption-movable" : undefined} style={endDrag ? { opacity: 0.3 } : undefined}>
       <HoppedEdge
         id={id}
         corners={corners}
         radius={cornerRadius}
         hops={hops}
         path={path}
-        labelX={captionX}
-        labelY={captionY}
-        label={editing ? undefined : props.label}
-        labelStyle={props.labelStyle}
-        labelShowBg={props.labelShowBg}
-        labelBgStyle={props.labelBgStyle}
-        labelBgPadding={props.labelBgPadding}
-        labelBgBorderRadius={props.labelBgBorderRadius}
-        markerStart={props.markerStart}
-        markerEnd={props.markerEnd}
+        markerStart={data?.marks?.start ? `url(#${endMarkerId(id, "start")})` : props.markerStart}
+        markerEnd={data?.marks?.end ? `url(#${endMarkerId(id, "end")})` : props.markerEnd}
         style={splicing ? { ...props.style, stroke: "#2563eb", strokeWidth: 3.5 } : props.style}
         interactionWidth={draggable ? 0 : props.interactionWidth}
       />
       </g>
+      {/* The caption is drawn in the label layer, above every line at its level: in the line's own layer, a line
+          drawn later would cross it and take the clicks meant for it. Events still reach this line (React passes
+          them up through the portal), so clicking, double-clicking and right-clicking it act on this line. */}
+      {props.label && !editing && (
+        <EdgeLabelRenderer>
+          <div className="bb-caption-layer nodrag nopan" style={{ zIndex: layer }}>
+            <svg
+              className={draggable ? "bb-caption-movable" : undefined}
+              style={endDrag ? { opacity: 0.3 } : undefined}
+              onPointerDown={startLabelDrag}
+              onPointerMove={moveDrag}
+              onPointerUp={finishDrag}
+              onPointerCancel={finishDrag}
+            >
+              <EdgeText
+                x={captionX}
+                y={captionY}
+                label={props.label}
+                labelStyle={props.labelStyle}
+                labelShowBg={props.labelShowBg}
+                labelBgStyle={props.labelBgStyle}
+                labelBgPadding={props.labelBgPadding}
+                labelBgBorderRadius={props.labelBgBorderRadius}
+              />
+            </svg>
+          </div>
+        </EdgeLabelRenderer>
+      )}
       {preview && (
         <g className="bb-end-preview" aria-hidden>
           <path d={preview.path} fill="none" stroke="#2563eb" strokeWidth={2} strokeDasharray={preview.caught ? undefined : "6 4"} />

@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { create } from "zustand";
-import { getActiveSection, hasClipboard, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, hasClipboard, hasCopiedStyle, useDiagramStore } from "@/lib/diagram/store";
 import { isSequenceSection } from "@/lib/diagram/factory";
 import type { Position } from "@/lib/diagram/types";
 import { requestDelete, ungroup } from "../shared/deletePrompt";
@@ -63,6 +63,7 @@ export default function CanvasMenu({ view }: { view: string }) {
   const mod = modKey();
   const shift = shiftKey();
   const canPaste = hasClipboard();
+  const canPasteStyle = hasCopiedStyle();
 
   /** Closes the menu, gives focus back to the box it was for (when there is one), then does `action`. */
   function run(action: () => void) {
@@ -89,6 +90,9 @@ export default function CanvasMenu({ view }: { view: string }) {
           <MenuItem keys="T" onSelect={() => run(() => store.addText({ x: Math.round(at.x), y: Math.round(at.y) }))}>
             Add text here
           </MenuItem>
+          <MenuItem onSelect={() => run(() => store.addFreeLine({ x: Math.round(at.x), y: Math.round(at.y) }))}>
+            Add line here
+          </MenuItem>
           <MenuItem onSelect={() => run(() => store.addLegendBox({ x: Math.round(at.x), y: Math.round(at.y) }))}>
             Add legend box here
           </MenuItem>
@@ -109,6 +113,8 @@ export default function CanvasMenu({ view }: { view: string }) {
   const canOpenDesign = single?.type === "block" && !section.parent;
   const canGroup = selected.some((node) => node.type === "block");
   const canUngroup = selected.some((node) => node.type === "container" || !!node.parentId);
+  // Visio's Rotate Left / Right turn shapes: components here, not containers or text.
+  const hasComponents = selected.some((node) => node.type === "block");
   const container = single?.type === "container" ? single : undefined;
   const containerHasContents = !!container && section.nodes.some((node) => node.parentId === container.id);
   const count = selected.length;
@@ -150,6 +156,22 @@ export default function CanvasMenu({ view }: { view: string }) {
         </MenuItem>
       </div>
 
+      <div className={MENU_GROUP} role="group" aria-label="Style">
+        {single && (
+          <MenuItem keys={`${mod}${shift}C`} onSelect={() => run(() => store.copyStyle())}>
+            Copy style
+          </MenuItem>
+        )}
+        <MenuItem
+          keys={`${mod}${shift}V`}
+          disabled={!canPasteStyle}
+          title={canPasteStyle ? undefined : "Copy a box's or a line's style first"}
+          onSelect={() => run(() => store.pasteStyle())}
+        >
+          Paste style
+        </MenuItem>
+      </div>
+
       <div className={MENU_GROUP} role="group" aria-label="Order">
         <MenuItem keys={`${mod}${shift}]`} onSelect={() => run(() => store.restackSelection("front"))}>
           Bring to front
@@ -158,6 +180,13 @@ export default function CanvasMenu({ view }: { view: string }) {
           Send to back
         </MenuItem>
       </div>
+
+      {hasComponents && (
+        <div className={MENU_GROUP} role="group" aria-label="Rotate">
+          <MenuItem onSelect={() => run(() => store.rotateNodes(ids, 90))}>Rotate right</MenuItem>
+          <MenuItem onSelect={() => run(() => store.rotateNodes(ids, -90))}>Rotate left</MenuItem>
+        </div>
+      )}
 
       {(canGroup || canUngroup || container) && (
         <div className={MENU_GROUP}>

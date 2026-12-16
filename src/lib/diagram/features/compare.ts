@@ -1,3 +1,4 @@
+import { ALL_SHAPES } from "../shapes";
 import { iconLabel } from "./customIcons";
 import type { Diagram, DiagramEdge, DiagramNode, DiagramSection } from "../types";
 
@@ -99,7 +100,7 @@ function detailSignature(node: DiagramNode): string {
   return JSON.stringify([nodes.sort(), edges.sort()]);
 }
 
-const SHAPE_LABELS: Record<string, string> = { process: "Process", decision: "Decision", terminal: "Start / end", data: "Data", document: "Document", database: "Database", subprocess: "Subprocess" };
+const SHAPE_LABELS: Record<string, string> = Object.fromEntries(ALL_SHAPES.map((info) => [info.shape, info.label]));
 
 const DIRECTIONS = { forward: "One way", both: "Both ways", none: "No arrow" };
 

@@ -47,6 +47,8 @@ describe("EdgeMenu", () => {
       "Curved",
       "Straight",
       "Reverse direction",
+      expect.stringMatching(/^Copy style (⌘⇧|Ctrl\+Shift\+)C$/),
+      expect.stringMatching(/^Paste style (⌘⇧|Ctrl\+Shift\+)V$/),
       "Reset line",
       "Delete Delete",
     ]);

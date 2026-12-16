@@ -117,6 +117,8 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `dialogs/ImportDialog.tsx` | Import from a file or pasted text; used by the start page and File menu |
 | `canvas/nodes/BlockNode.tsx` | A component on the canvas: colour, flowchart shape, handles, rename, notes marker, L2 badge, quick-add arrows (click to add, drag to connect) |
 | `canvas/nodes/TextNode.tsx` | A text box: writing in place, font size, alignment, grows to fit its text |
+| `canvas/nodes/FreeLineNode.tsx` | A free line: drawn corner to corner, end dots to drag, caption, its own line-end markers |
+| `shared/shiftKey.ts` | Whether Shift is held (for proportional resizing and Shift-drag selection) |
 | `canvas/nodes/ContainerNode.tsx` | A container: header placement, outline, resize limits, Fit/Tidy toolbar |
 
 ## `src/lib/`
@@ -131,7 +133,11 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/features/customIcons.ts` | The diagram's own icons: reading them from a file, turning an upload into a small PNG, and naming any icon |
 | `diagram/features/defaultLegend.ts` | The default legend |
 | `diagram/palette.ts` | Named colours, colour names, next colour, parsing colour codes, readable text colour |
-| `diagram/shapes.ts` | The flowchart shapes: meaning, usual size, default name, SVG outline, label inset; `isFlowchart` |
+| `diagram/shapes.ts` | The flowchart and basic shapes: meaning, usual size, default name, SVG outline, label inset; `isFlowchart`, `isBasicShape` |
+| `diagram/lineEnds.ts` | Line-end marks (arrows, UML, crow's foot): the list, what each end shows, folding plain arrows back into `direction`, and each mark's SVG |
+| `diagram/freeLine.ts` | Free lines: a box from two ends and back, and keeping a line level, upright or at 45° |
+| `diagram/features/replace.ts` | Find and replace across tabs, internal designs and sequence steps |
+| `diagram/features/formatPainter.ts` | Copying a box's or line's look and pasting it onto others |
 | `diagram/layout/guides.ts` | Pixel guides: snapping moves and resizes to other boxes (including same width/height), alignment lines, gaps to neighbours, distances between two boxes |
 | `diagram/features/levelTools.ts` | L0 landscape summary, L1 connection suggestions, protocol chips, last protocol and async protocols, L2 neighbours and "Connected at L1" context |
 | `diagram/layout/layout.ts` | Nesting, insets, minimum sizes, arrange, tidy, fit, nudge, re-parenting ([layout](08-layout-and-containers.md)) |

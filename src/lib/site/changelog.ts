@@ -11,6 +11,41 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-16",
+    title: "Drawing tools: line ends, free lines, basic shapes and more",
+    changes: [
+      "Choose the mark at each end of a line: arrows, UML's hollow triangle and diamonds, a circle, or crow's foot ends for data models.",
+      "Drop a line's end anywhere along a component's side, not just in the middle; it stays there as the component moves.",
+      "Add free lines from the palette or the right-click menu: drag their ends anywhere, hold Shift for straight or 45° lines, and give them a caption.",
+      "Eight basic shapes: ellipse, triangle, hexagon, star, block arrow, callout, cloud and note.",
+      "Rotate components a quarter turn, from the details panel or the right-click menu.",
+      "Set a component's text colour, size, bold and italic, and its outline colour and style.",
+      "Importing from draw.io keeps its ER and UML line ends, basic shapes and turned shapes.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Moves your hands already know from Visio",
+    changes: [
+      "Hold Ctrl (⌘ on a Mac) while dragging a component to leave a copy where you drop it.",
+      "Hold Shift while dragging to keep a move straight, or while resizing to keep a box's proportions.",
+      "Give a component a name on two lines: press Shift+Enter while renaming it.",
+      "Press Ctrl+H to find and replace words on every tab at once, or just this one. One undo puts them all back.",
+      "Copy a box's or a line's style with Ctrl/⌘+Shift+C and paste it onto others with Ctrl/⌘+Shift+V, or from the right-click menu.",
+      "Shift-dragging across the canvas selects connected components properly; before, it could leave nothing selected.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Fixes to captions, presenting and selecting",
+    changes: [
+      "A connection's caption is drawn above any line that crosses it, and clicking or double-clicking it always picks its own connection.",
+      "Presenting a sequence diagram fits the whole sheet on the screen, and the zoom buttons stay out of the way while you present.",
+      "Shift-click adds a component, container or text box to the selection, as it already did for connections.",
+      "Presenting from inside an internal design no longer leaves its component highlighted, and the presentation bar is easier to see in dark mode.",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "Styled lines, your own icons, legend boxes and presenting",
     changes: [

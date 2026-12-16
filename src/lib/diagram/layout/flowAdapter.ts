@@ -10,7 +10,8 @@ import {
 import { CHANGE_COLORS, type ChangeMarks } from "../features/compare";
 import { parentsFirst } from "./layout";
 import { parallelShifts, type EndShift } from "./routing";
-import type { DiagramEdge, DiagramNode, DiagramNodeData, Position } from "../types";
+import type { DiagramEdge, DiagramNode, DiagramNodeData, LineEndMark, Position } from "../types";
+import { isBuiltInMark, lineEnds } from "../lineEnds";
 
 export type FlowNode = Node<DiagramNodeData>;
 
@@ -26,6 +27,23 @@ export interface ConnectionEdgeData extends Record<string, unknown> {
   labelOffset?: Position;
   /** Set when other connections would be drawn on top of this one: how far to move each end clear of them. */
   shift?: EndShift;
+  /** The ends React Flow's arrows can't draw (crow's foot, diamonds…), drawn by the line itself. */
+  marks?: EdgeMarks;
+  /** Where along its side each end joins, 0–1 (`DiagramEdge.sourceAt` / `targetAt`); absent is the middle. */
+  sourceAt?: number;
+  targetAt?: number;
+}
+
+export interface EdgeMarks {
+  start?: LineEndMark;
+  end?: LineEndMark;
+  color: string;
+  /** The canvas colour, for hollow marks. */
+  paper: string;
+  /** How much bigger than 16 px to draw them. */
+  scale: number;
+  /** The line's width, which the marks are stroked with. */
+  width: number;
 }
 
 export type FlowEdge = Edge<ConnectionEdgeData, "connection">;
@@ -51,7 +69,10 @@ export function toFlowNodes(nodes: DiagramNode[], selectedIds: ReadonlySet<strin
   ];
   return ordered.map((node) => {
     const selected = selectedIds.has(node.id);
-    const className = marks?.nodes.has(node.id) ? `bb-change bb-change-${marks.nodes.get(node.id)}` : undefined;
+    const changed = marks?.nodes.has(node.id) ? `bb-change bb-change-${marks.nodes.get(node.id)}` : undefined;
+    // A free line's box takes no clicks itself, only the line does (`FreeLineNode`): a slanting line doesn't cover what's under it.
+    const freeLine = node.data.kind === "text" && node.data.line ? "bb-free-line" : undefined;
+    const className = [changed, freeLine].filter(Boolean).join(" ") || undefined;
     const cached = flowNodeCache.get(node);
     if (cached && cached.selected === selected && cached.className === className) return cached.flow;
     const flow: FlowNode = {
@@ -68,7 +89,9 @@ export function toFlowNodes(nodes: DiagramNode[], selectedIds: ReadonlySet<strin
       className,
       // The name a screen reader gives the box when focus lands on it (the live region says the rest).
       ariaLabel:
-        node.type === "text"
+        node.data.kind === "text" && node.data.line
+          ? `Line${node.data.label ? `: ${node.data.label.slice(0, 80)}` : ""}`
+          : node.type === "text"
           ? `Text: ${node.data.label.slice(0, 80) || "empty"}`
           : `${node.data.label || "Untitled"}, ${node.type === "container" ? "container" : "component"}`,
       data: node.data,
@@ -155,12 +178,28 @@ export function toFlowEdges(
     const change = marks?.edges.get(edge.id);
     // A comparison's colours win over the line's own while it's shown.
     const color = change ? CHANGE_COLORS[change] : (edge.color ?? (dark ? "#a1a1aa" : "#52525b"));
-    const direction = edge.direction ?? "forward";
     const weight = LINE_WEIGHTS[edge.weight ?? "normal"];
     const width = isSelected(edge.id) || change ? Math.max(weight + 0.75, 2.5) : weight;
     // Markers are sized in line widths, so they're scaled back to grow only a little with a thicker line.
     const size = Math.round(16 * Math.sqrt(1.75 / width) * 10) / 10;
-    const marker = { type: edge.arrowhead === "open" ? MarkerType.Arrow : MarkerType.ArrowClosed, color, width: size, height: size };
+    const ends = lineEnds(edge);
+    // Filled and open arrows are React Flow's own markers; the other marks are drawn by the line (`LineEndMarkers`).
+    const builtIn = (mark: LineEndMark) =>
+      mark === "none" || !isBuiltInMark(mark)
+        ? undefined
+        : { type: mark === "open" ? MarkerType.Arrow : MarkerType.ArrowClosed, color, width: size, height: size };
+    const drawnEnds: EdgeMarks | undefined =
+      !isBuiltInMark(ends.start) || !isBuiltInMark(ends.end)
+        ? {
+            ...(isBuiltInMark(ends.start) ? {} : { start: ends.start }),
+            ...(isBuiltInMark(ends.end) ? {} : { end: ends.end }),
+            color: isSelected(edge.id) ? "#2563eb" : color,
+            paper: dark ? "#09090b" : "#ffffff",
+            // The same scale as the arrows: a little bigger on a thick line.
+            scale: Math.round((size / 16) * Math.sqrt(width / 1.75) * 100) / 100,
+            width,
+          }
+        : undefined;
     const caption = numberedCaption(edge, numbered);
     const shift = shifts.get(edge.id);
     return {
@@ -171,7 +210,7 @@ export function toFlowEdges(
       targetHandle: edge.targetSide ?? null,
       type: "connection",
       ariaLabel: `Connection from ${names?.get(edge.source) ?? "a component"} to ${names?.get(edge.target) ?? "a component"}${caption ? `: ${caption}` : ""}`,
-      data: { shape: edge.shape ?? "step", ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(edge.endRuns ? { endRuns: edge.endRuns } : {}), ...(edge.labelOffset ? { labelOffset: edge.labelOffset } : {}), ...(shift ? { shift } : {}) },
+      data: { shape: edge.shape ?? "step", ...(drawnEnds ? { marks: drawnEnds } : {}), ...(edge.sourceAt !== undefined ? { sourceAt: edge.sourceAt } : {}), ...(edge.targetAt !== undefined ? { targetAt: edge.targetAt } : {}), ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(edge.endRuns ? { endRuns: edge.endRuns } : {}), ...(edge.labelOffset ? { labelOffset: edge.labelOffset } : {}), ...(shift ? { shift } : {}) },
       selected: isSelected(edge.id),
       interactionWidth: 24,
       label: caption || undefined,
@@ -180,8 +219,8 @@ export function toFlowEdges(
       // Explicit colours, not React Flow's CSS variables: image export renders outside the canvas, where those are undefined.
       labelStyle: { fontSize: 11, fontWeight: 500, fill: dark ? "#e4e4e7" : "#18181b" },
       labelBgStyle: { fill: dark ? "#18181b" : "#ffffff", fillOpacity: 1, stroke: change ? color : dark ? "#3f3f46" : "#d4d4d8" },
-      markerEnd: direction === "none" ? undefined : marker,
-      markerStart: direction === "both" ? marker : undefined,
+      markerEnd: builtIn(ends.end),
+      markerStart: builtIn(ends.start),
       style: {
         stroke: isSelected(edge.id) ? "#2563eb" : color,
         strokeWidth: width,

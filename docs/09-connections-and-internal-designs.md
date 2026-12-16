@@ -138,6 +138,13 @@ one of them, remove them all; right-clicking one keeps them selected. The panel'
 - **Handles stay the same size on screen** at any zoom (scaled by 1/zoom): the bars, the dot and the end dots. They
   sit above lines and boxes (`HANDLE_Z`), as a selected line's own grab strips would otherwise cover them.
 
+**Where the caption is drawn:** not in the line's own layer (React Flow gives every line its own `<svg>`, so a line
+drawn later would cross an earlier one's caption and take the clicks meant for it) but in React Flow's label layer,
+at the line's level (`layer`: the line's `zIndex` plus its components' when they're in containers, as React Flow
+works it out), so it's above every line at that level and below boxes above them, as before. React passes events up
+through the portal, so clicking, double-clicking and right-clicking a caption act on its own line; the layer is
+`nodrag nopan`, so dragging it doesn't pan the canvas. It's in exports as before.
+
 **Moving the caption:** drag a line's caption off the middle of the line, selected or not (as in Visio's text
 block); it's stored as `labelOffset`, relative to the line's middle, so it moves with the line. Within 6 screen px of
 the middle it snaps back (Alt: freely). A selected line's bars keep out of the caption's box so it can still be

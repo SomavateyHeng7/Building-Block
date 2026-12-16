@@ -60,9 +60,30 @@ export interface ContainerNodeData extends NodeDetails, ContainerStyle {
  * end, a diamond for a decision, a parallelogram for data in or out, a document with a wavy foot, a database
  * cylinder, and a subprocess (a box with double sides).
  */
-export type BlockShape = "process" | "terminal" | "decision" | "data" | "document" | "database" | "subprocess";
+export type FlowchartShape = "process" | "terminal" | "decision" | "data" | "document" | "database" | "subprocess";
+/**
+ * Visio's Basic Shapes, for drawing what isn't a flowchart step: an ellipse (or circle), triangle, hexagon, star, a
+ * block arrow, a speech callout, a cloud and a note with a folded corner. They don't make a tab a flowchart.
+ */
+export type BasicShape = "ellipse" | "triangle" | "hexagon" | "star" | "arrow" | "callout" | "cloud" | "note";
+export type BlockShape = FlowchartShape | BasicShape;
+/** A drawn shape turned a quarter, half or three quarters clockwise (the box keeps its sides, so lines still join). */
+export type ShapeRotation = 90 | 180 | 270;
+/** How a component's text and outline look; absent fields are the usual look. */
+export interface BlockTextStyle {
+  /** #rrggbb; absent picks black or white, whichever reads best on the fill. */
+  textColor?: string;
+  /** In px; absent is 12. */
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  /** #rrggbb; absent is a faint dark outline. */
+  outlineColor?: string;
+  /** Absent is solid (dashed when the component has no legend category). */
+  outlineStyle?: OutlineStyle;
+}
 
-export interface BlockNodeData extends NodeDetails {
+export interface BlockNodeData extends NodeDetails, BlockTextStyle {
   [key: string]: unknown;
   kind: "block";
   label: string;
@@ -73,6 +94,8 @@ export interface BlockNodeData extends NodeDetails {
   icon?: ComponentIconKey | CustomIconKey;
   /** Defaults to "process" (a box). */
   shape?: BlockShape;
+  /** A drawn shape (not a box or pill) turned; the label stays upright. */
+  rotation?: ShapeRotation;
   /** The component's internal design (L2). Absent until something is drawn in it. */
   detail?: ComponentDetail;
 }
@@ -109,6 +132,25 @@ export interface TextNodeData extends NodeDetails {
    * them, with their colours, and keeps up as they change. Absent: a plain text box.
    */
   legend?: "used" | "all";
+  /**
+   * A free line (Visio's Line tool): drawn across the box from the `start` corner to the opposite one, joined to
+   * nothing, for pointing at things, dividers and annotations. The text, if any, is its caption. Absent: a text box.
+   */
+  line?: FreeLine;
+}
+
+/** Which corner of its box a free line starts at; it ends at the opposite one. */
+export type FreeLineStart = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+export interface FreeLine {
+  start: FreeLineStart;
+  /** Absent: nothing at that end. */
+  startMark?: LineEndMark;
+  endMark?: LineEndMark;
+  /** #rrggbb; absent is the theme's grey, as connections. */
+  color?: string;
+  weight?: ConnectionWeight;
+  style?: ConnectionLineStyle;
 }
 
 export type DiagramNodeData = ContainerNodeData | BlockNodeData | TextNodeData;
@@ -134,6 +176,25 @@ export type ConnectionShape = "step" | "curved" | "straight";
 export type ConnectionWeight = "thin" | "thick" | "heavy";
 /** The arrowheads' look: filled (the default) or open, as in Visio's line ends. */
 export type ConnectionArrowhead = "filled" | "open";
+/**
+ * What's drawn at one end of a line, as Visio's line ends: arrows (filled, open V, hollow triangle for UML
+ * inheritance), diamonds (filled for composition, hollow for aggregation), a circle, and the crow's foot set for data
+ * models: one, only one, zero or one, many, one or many, zero or many.
+ */
+export type LineEndMark =
+  | "none"
+  | "arrow"
+  | "open"
+  | "hollow"
+  | "diamond"
+  | "diamond-open"
+  | "circle"
+  | "one"
+  | "only-one"
+  | "zero-one"
+  | "many"
+  | "one-many"
+  | "zero-many";
 
 /** A line between two components: how they interact (L1). */
 export interface DiagramEdge {
@@ -165,6 +226,18 @@ export interface DiagramEdge {
   weight?: ConnectionWeight;
   /** Absent is filled. */
   arrowhead?: ConnectionArrowhead;
+  /**
+   * The marks at the start (source) and end (target), when chosen one by one; they win over `direction` and
+   * `arrowhead` at their end. Absent: the end follows `direction` and `arrowhead`.
+   */
+  startMark?: LineEndMark;
+  endMark?: LineEndMark;
+  /**
+   * Where along its side each end joins, from 0 (left or top) to 1 (right or bottom); absent is the middle (and lines
+   * side by side are spread apart). Set by dropping an end near a box's edge (Visio's glue to a point).
+   */
+  sourceAt?: number;
+  targetAt?: number;
   /**
    * Where this connection comes in the flow (1, 2, 3…). Shown on the line while the diagram's
    * `numberConnections` is on; set by "Number in flow order" or typed in.

@@ -1,12 +1,13 @@
 "use client";
 
+import { useShiftHeld } from "../../shared/shiftKey";
 import { memo, useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Handle, NodeResizer, Position, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
 import { iconLook } from "@/lib/diagram/features/customIcons";
 import { shapeInfo } from "@/lib/diagram/shapes";
 import { MIN_NODE_SIZE } from "@/lib/diagram/layout/layout";
-import { defaultLabel } from "@/lib/diagram/factory";
+import { defaultLabel, tidyName } from "@/lib/diagram/factory";
 import { readableTextOn } from "@/lib/diagram/palette";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
 import type { BlockNodeData, ConnectionSide } from "@/lib/diagram/types";
@@ -30,6 +31,8 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
   const legend = useDiagramStore((state) => state.diagram.legend);
   const showTechnology = useDiagramStore((state) => state.diagram.showTechnology !== false);
   const readOnly = useReadOnly();
+  // Shift+resize keeps the proportions, as in Visio.
+  const keepRatio = useShiftHeld((state) => state.held);
   const [editing, setEditing] = useState(false);
   // Escape leaves the name as it was; the blur that follows must not save what was typed.
   const cancelled = useRef(false);
@@ -47,7 +50,9 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
   const customIcons = useDiagramStore((state) => state.diagram.icons);
   const icon = iconLook(data.icon, customIcons);
   const shape = data.shape ?? "process";
-  const outline = selected ? "#2563eb" : "rgba(0,0,0,0.25)";
+  const outline = selected ? "#2563eb" : (data.outlineColor ?? "rgba(0,0,0,0.25)");
+  // Dashed marks a component with no legend category, unless its outline was chosen.
+  const dashed = (data.outlineStyle ?? (entryColor ? "solid" : "dashed")) === "dashed";
   const corners = shape === "terminal" ? "rounded-full px-3" : "rounded";
   // Quick-add arrows offer a decision too on a flowchart tab (one with flowchart shapes on it).
   const flowchart = useIsFlowchart();
@@ -63,8 +68,12 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
         backgroundColor: drawn ? undefined : color,
         paddingInline: drawn ? `${info.inset}%` : undefined,
         borderColor: outline,
-        borderStyle: entryColor ? "solid" : "dashed",
-        color: readableTextOn(color),
+        borderStyle: dashed ? "dashed" : "solid",
+        borderWidth: !drawn && data.outlineColor && !selected ? 2 : undefined,
+        color: data.textColor ?? readableTextOn(color),
+        fontSize: data.fontSize,
+        fontWeight: data.bold ? 700 : undefined,
+        fontStyle: data.italic ? "italic" : undefined,
       }}
       onDoubleClick={() => {
         if (readOnly) return;
@@ -75,20 +84,24 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
       {/* The shape's outline behind the label (a diamond's corners are where its connection dots are). */}
       {info.path && (
         <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <path
-            d={info.path}
-            fill={color}
-            stroke={outline}
-            strokeWidth={selected ? 2 : 1}
-            strokeDasharray={entryColor ? undefined : "4 3"}
-            vectorEffect="non-scaling-stroke"
-          />
-          {info.detail && <path d={info.detail} fill="none" stroke={outline} strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+          {/* Turned about the middle; the label stays upright. */}
+          <g transform={data.rotation ? `rotate(${data.rotation} 50 50)` : undefined}>
+            <path
+              d={info.path}
+              fill={color}
+              stroke={outline}
+              strokeWidth={selected || data.outlineColor ? 2 : 1}
+              strokeDasharray={dashed ? "4 3" : undefined}
+              vectorEffect="non-scaling-stroke"
+            />
+            {info.detail && <path d={info.detail} fill="none" stroke={outline} strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+          </g>
         </svg>
       )}
       {!readOnly && <QuickAdd id={id} flowchart={flowchart} />}
       {/* Corner squares and edge strips resize; the round dots in the middle of each side draw connections. */}
-      <NodeResizer minWidth={MIN_NODE_SIZE.block.width} minHeight={MIN_NODE_SIZE.block.height} isVisible={selected && !readOnly} />
+      <NodeResizer
+        keepAspectRatio={keepRatio} minWidth={MIN_NODE_SIZE.block.width} minHeight={MIN_NODE_SIZE.block.height} isVisible={selected && !readOnly} />
       {/* Every side starts and ends connections (the canvas uses loose connection mode). */}
       {SIDES.map((side) => (
         <Handle key={side.id} id={side.id} type="source" position={side.position} className="bb-handle" title="Drag to draw a connection" />
@@ -99,16 +112,24 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
       <CommentMarker id={id} />
       {data.detail?.nodes.length ? <DetailBadge id={id} count={data.detail.nodes.length} /> : null}
       {editing ? (
-        <input
+        // A name can take several lines (Shift+Enter), as Visio's shape text can; Enter finishes.
+        <textarea
           autoFocus
-          className="nodrag nopan w-full bg-transparent px-1 text-center outline-none"
+          rows={1}
+          aria-label="Name"
+          className="nodrag nopan field-sizing-content max-h-full w-full resize-none overflow-hidden bg-transparent px-1 text-center leading-tight outline-none"
           defaultValue={data.label}
+          onFocus={(event) => event.currentTarget.select()}
           onBlur={(event) => {
-            if (!cancelled.current) updateNodeLabel(id, event.target.value.trim() ? event.target.value : defaultLabel("block"));
+            const name = tidyName(event.target.value);
+            if (!cancelled.current) updateNodeLabel(id, name || defaultLabel("block"));
             setEditing(false);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter") event.currentTarget.blur();
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
             if (event.key === "Escape") {
               cancelled.current = true;
               event.currentTarget.blur();
@@ -122,7 +143,7 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {icon?.image && <img src={icon.image} alt={icon.label} draggable={false} className="h-5 w-5 shrink-0 object-contain" />}
           <span className="flex min-w-0 flex-col leading-tight">
-            <span>{data.label}</span>
+            <span className="whitespace-pre-line">{data.label}</span>
             {showTechnology && data.technology && (
               <span className="text-[10px] font-normal">[{data.technology}]</span>
             )}
@@ -393,3 +414,4 @@ export function NotesMarker({ id, notes }: { id: string; notes: string }) {
 }
 
 export default memo(BlockNodeComponent);
+

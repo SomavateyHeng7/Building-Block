@@ -63,13 +63,17 @@ export function flowchartMermaid(canvas: Canvas): string {
     const tech = item.data.kind === "block" && item.data.technology ? `<br/>[${mermaidText(item.data.technology)}]` : "";
     const text = `"${mermaidText(item.data.label)}${tech}"`;
     const shape = item.data.kind === "block" ? item.data.shape : undefined;
-    // Mermaid's nearest shapes: rhombus, stadium, parallelogram, cylinder, subroutine (a document has none).
+    // Mermaid's nearest shapes: rhombus, stadium, parallelogram, cylinder, subroutine, circle, hexagon, flag (a
+    // document, triangle, star, callout, cloud and note have none, so they're boxes).
     const drawn =
       shape === "decision" ? `{${text}}`
       : shape === "terminal" ? `([${text}])`
       : shape === "data" ? `[/${text}/]`
       : shape === "database" ? `[(${text})]`
       : shape === "subprocess" ? `[[${text}]]`
+      : shape === "ellipse" ? `((${text}))`
+      : shape === "hexagon" ? `{{${text}}}`
+      : shape === "arrow" ? `>${text}]`
       : `[${text}]`;
     lines.push(`${indent}${ids.get(item.id)}${drawn}`);
   };

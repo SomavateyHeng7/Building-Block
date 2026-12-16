@@ -10,18 +10,22 @@ import { MAX_COMMENTS, commentTargets } from "./features/comments";
 import { safeWebAddress } from "./features/webAddress";
 import { balanceSteps, syncLinkedParticipants } from "./sequence/sequence";
 import type {
+  BlockTextStyle,
   ConnectionSide,
   ContainerStyle,
   Diagram,
   DiagramEdge,
   DiagramNode,
   DiagramSection,
+  FreeLine,
   LegendEntry,
+  LineEndMark,
   NodeDetails,
   ReviewComment,
   SequenceDiagram,
   SequenceParticipant,
   SequenceStep,
+  ShapeRotation,
   TextNodeData,
 } from "./types";
 
@@ -41,7 +45,37 @@ const DEFAULT_SIZE = {
 };
 const TEXT_ALIGNS = ["left", "center", "right"] as const;
 const SEQUENCE_BLOCK_KINDS = ["loop", "alt", "opt", "par", "critical", "break"] as const;
-const BLOCK_SHAPES = ["terminal", "decision", "data", "document", "database", "subprocess"] as const;
+const BLOCK_SHAPES = [
+  "terminal",
+  "decision",
+  "data",
+  "document",
+  "database",
+  "subprocess",
+  "ellipse",
+  "triangle",
+  "hexagon",
+  "star",
+  "arrow",
+  "callout",
+  "cloud",
+  "note",
+] as const;
+const LINE_END_MARKS = [
+  "none",
+  "arrow",
+  "open",
+  "hollow",
+  "diamond",
+  "diamond-open",
+  "circle",
+  "one",
+  "only-one",
+  "zero-one",
+  "many",
+  "one-many",
+  "zero-many",
+] as const satisfies readonly LineEndMark[];
 const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 96;
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -76,7 +110,7 @@ function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+function oneOf<T extends string | number>(value: unknown, allowed: readonly T[]): T | undefined {
   return allowed.includes(value as T) ? (value as T) : undefined;
 }
 
@@ -116,6 +150,24 @@ function parseLegend(raw: unknown, fixes: string[]): LegendEntry[] {
   }
   if (dropped) fixes.push(`Skipped ${dropped} invalid legend ${dropped === 1 ? "entry" : "entries"}.`);
   return legend;
+}
+
+/** A component's text and outline look; anything unreadable is left at the usual look. */
+function parseBlockStyle(data: Raw): BlockTextStyle & { rotation?: ShapeRotation } {
+  const style: BlockTextStyle & { rotation?: ShapeRotation } = {};
+  const textColor = hexColor(data.textColor);
+  const outlineColor = hexColor(data.outlineColor);
+  const outlineStyle = oneOf(data.outlineStyle, ["solid", "dashed"] as const);
+  const fontSize = finite(data.fontSize);
+  const rotation = oneOf(data.rotation, [90, 180, 270] as const);
+  if (textColor) style.textColor = textColor;
+  if (outlineColor) style.outlineColor = outlineColor;
+  if (outlineStyle) style.outlineStyle = outlineStyle;
+  if (fontSize !== undefined) style.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(fontSize)));
+  if (data.bold === true) style.bold = true;
+  if (data.italic === true) style.italic = true;
+  if (rotation) style.rotation = rotation;
+  return style;
 }
 
 function parseContainerStyle(data: Raw): ContainerStyle {
@@ -209,6 +261,7 @@ function parseNode(
             ...(colorKey && legendKeys.has(colorKey) ? { colorKey } : {}),
             ...(icon ? { icon } : {}),
             ...(shape ? { shape } : {}),
+            ...parseBlockStyle(data),
           },
   };
   return { node, repaired, unknownIcon };
@@ -230,7 +283,23 @@ function parseTextData(data: Record<string, unknown>, label: string): TextNodeDa
     ...(align && align !== "left" ? { align } : {}),
     ...(data.bold === true ? { bold: true } : {}),
     ...(data.legend === "used" || data.legend === "all" ? { legend: data.legend } : {}),
+    ...(isObject(data.line) ? { line: parseFreeLine(data.line) } : {}),
   };
+}
+
+function parseFreeLine(raw: Raw): FreeLine {
+  const line: FreeLine = { start: oneOf(raw.start, ["top-left", "top-right", "bottom-left", "bottom-right"] as const) ?? "top-left" };
+  const startMark = oneOf(raw.startMark, LINE_END_MARKS);
+  const endMark = oneOf(raw.endMark, LINE_END_MARKS);
+  const color = hexColor(raw.color);
+  const weight = oneOf(raw.weight, ["thin", "thick", "heavy"] as const);
+  const style = oneOf(raw.style, ["solid", "dashed"] as const);
+  if (startMark && startMark !== "none") line.startMark = startMark;
+  if (endMark && endMark !== "none") line.endMark = endMark;
+  if (color) line.color = color;
+  if (weight) line.weight = weight;
+  if (style) line.style = style;
+  return line;
 }
 
 const SIDES = ["top", "right", "bottom", "left"] as const satisfies readonly ConnectionSide[];
@@ -275,6 +344,14 @@ function parseEdges(raw: unknown, nodes: DiagramNode[], name: string, fixes: str
     if (color) edge.color = color;
     if (weight) edge.weight = weight;
     if (arrowhead) edge.arrowhead = arrowhead;
+    const startMark = oneOf(item.startMark, LINE_END_MARKS);
+    const endMark = oneOf(item.endMark, LINE_END_MARKS);
+    if (startMark) edge.startMark = startMark;
+    if (endMark) edge.endMark = endMark;
+    for (const key of ["sourceAt", "targetAt"] as const) {
+      const at = finite(item[key]);
+      if (at !== undefined && at >= 0 && at <= 1 && at !== 0.5) edge[key] = Math.round(at * 1000) / 1000;
+    }
     const step = finite(item.step);
     if (step !== undefined && Number.isInteger(step) && step >= 1 && step <= MAX_STEP) edge.step = step;
     if (bend?.x !== undefined && bend.y !== undefined && (bend.x || bend.y)) {

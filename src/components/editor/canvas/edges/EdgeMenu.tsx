@@ -2,10 +2,10 @@
 
 import { useEffect } from "react";
 import { create } from "zustand";
-import { getActiveSection, selectedEdgeIdsOf, useDiagramStore } from "@/lib/diagram/store";
+import { getActiveSection, hasCopiedStyle, selectedEdgeIdsOf, useDiagramStore } from "@/lib/diagram/store";
 import type { ConnectionShape } from "@/lib/diagram/types";
 import { startEditingEdge } from "./edgeEditing";
-import ContextMenu, { MENU_ITEM as ITEM, MENU_KEYS as KEYS } from "../../shared/ContextMenu";
+import ContextMenu, { MENU_ITEM as ITEM, MENU_KEYS as KEYS, modKey, shiftKey } from "../../shared/ContextMenu";
 
 /**
  * The menu a connection opens on right-click (or the context-menu key, or Shift+F10, with it focused), as in Visio:
@@ -78,6 +78,30 @@ export default function EdgeMenu() {
       </div>
       <button type="button" role="menuitem" className={ITEM} onClick={() => run(() => reverseConnection(id))}>
         Reverse direction
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className={ITEM}
+        onClick={() =>
+          run(() => {
+            // Copies this line's look even when other lines are selected with it.
+            useDiagramStore.setState({ selectedNodeIds: [], selectedEdgeId: id });
+            useDiagramStore.getState().copyStyle();
+          })
+        }
+      >
+        Copy style <span className={KEYS}>{modKey()}{shiftKey()}C</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className={ITEM}
+        disabled={!hasCopiedStyle()}
+        title={hasCopiedStyle() ? undefined : "Copy a box's or a line's style first"}
+        onClick={() => run(() => useDiagramStore.getState().pasteStyle())}
+      >
+        Paste style <span className={KEYS}>{modKey()}{shiftKey()}V</span>
       </button>
       <button
         type="button"

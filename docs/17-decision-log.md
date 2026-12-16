@@ -468,6 +468,7 @@ want to reverse.
 - **Alternatives:** a routing library (libavoid and the like: a large dependency for what a small grid search does);
   routing every line (changes lines nobody touched); splitting a line under any moved component (surprises while
   rearranging wired-in components).
+- **Superseded in part:** new connections are right-angled again, not curved (see the next entry).
 - **Consequences:** replaces the earlier "no automatic obstacle avoidance" call: only lines that already cross a
   component change. Connections saved before keep right angles. Routes aren't saved, so a file's look still depends
   only on components, sides, shapes and bends.
@@ -497,4 +498,51 @@ want to reverse.
 - **Consequences:** replaces "new connections are curved" in the entry above; curved stays one click away under
   Route, and lines saved as curved stay curved. Files gain an optional `endRuns`. Any pointer press now starts a new
   undo step, so two quick drags of the same thing are two steps.
+
+### Captions are drawn above the lines, in React Flow's label layer
+
+- **Context:** QA found a caption crossed by a line drawn later was covered by it, and clicking or double-clicking the
+  caption acted on the other line: React Flow puts every line in its own `<svg>`, in order, so a later line's stroke
+  and grab strip sit over an earlier line's caption.
+- **Decision:** draw each caption through `EdgeLabelRenderer` at its line's level (the `zIndex` React Flow gives the
+  line), marked `nodrag nopan`. Events still reach the line through React's portal, so the line's click, double-click,
+  right-click and caption drag work as before.
+- **Alternatives:** cutting caption-shaped holes in every line's stroke and grab strip with a shared clip path (the
+  caption's size is only estimated, so gaps would show); raising the line under the pointer (lines would jump in
+  front and behind as the pointer moved).
+- **Consequences:** a caption is above every line at its level, and below boxes above them, as before. Exports still
+  include it, since the label layer is inside the viewport that is pictured.
+
+### Visio's gestures: Ctrl+drag copies, Shift keeps straight, Ctrl+H replaces, Format Painter
+
+- **Context:** a gap review against Visio found gestures Visio users try first that did nothing here: Ctrl+drag to
+  copy, Shift to keep a drag straight or a resize in proportion, two-line shape names, find and replace, and copying a
+  look from one shape to others.
+- **Decision:** add them with Visio's keys where they don't clash: Ctrl/⌘+drag (`dragCopy`), Shift during a drag or
+  resize, Shift+Enter for a new line in a name (Enter still finishes, as every name field here does), Ctrl+H for
+  Replace (Ctrl on a Mac too, since ⌘+H hides the browser), and Office's Ctrl/⌘+Shift+C / V for style. Shift stops
+  being React Flow's selection key; Shift-dragging the canvas still draws a selection box (`selectionOnDrag` while
+  Shift is held).
+- **Alternatives:** Alt+drag to copy, as Figma does (Alt already means "move freely" here); Enter for a new line in a
+  name, as Visio does (every other name field finishes on Enter); a Format Painter button that stays armed (a mode
+  to get stuck in; the keys and menu items do the same).
+- **Consequences:** a Ctrl/⌘+drag can't add boxes to the selection mid-drag (Ctrl/⌘-click still does). Code
+  exports and sequence participants put a two-line name on one line.
+
+### Line ends as marks per end; free lines as a kind of text box
+
+- **Context:** Visio draws data models and UML with its line ends (crow's foot, diamonds, hollow triangles), lines
+  joined to nothing, and lines glued anywhere along a side. Lines here had one arrow look for both ends and always
+  joined boxes at a side's middle.
+- **Decision:** a connection keeps `direction` and `arrowhead` and gains `startMark` / `endMark`, used only when they
+  say something those can't (`withLineEnd` folds plain arrows back), so files and lines from before read and look the
+  same, and React Flow still draws plain arrows. Glued points are `sourceAt` / `targetAt`, a fraction of the side, so
+  they survive resizing. A free line is a text box with `line` set (as a legend box is one with `legend`): it's an
+  annotation, so it already can't be connected, isn't a component in exports, and goes in containers.
+- **Alternatives:** connections with a loose end (a point instead of a component): every consumer of `source` and
+  `target` (exports, checks, compare, sequence links, routing) would need to allow nothing there. A fourth node type
+  for lines: the same annotation rules again. Connection points stored on shapes, as Visio does: more to keep in step
+  than a fraction per end.
+- **Consequences:** a free line can't be glued to a box (draw a connection for that). Rotation is quarter turns only,
+  of the shape inside its box, so lines still join sides by name; no shortcut, since Ctrl+L / Ctrl+R are the browser's.
 
