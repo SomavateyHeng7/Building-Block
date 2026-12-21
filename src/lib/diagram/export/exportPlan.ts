@@ -4,11 +4,11 @@ import { componentsWithDetail } from "../store";
 import type { Diagram } from "../types";
 
 /** Pictures of views, and lists or files that cover the whole diagram. */
-export type ExportFormat = "png" | "svg" | "pdf" | "html" | "mermaid" | "plantuml" | "components-csv" | "connections-csv" | "json" | "document";
+export type ExportFormat = "png" | "svg" | "pdf" | "html" | "mermaid" | "plantuml" | "components-csv" | "connections-csv" | "json" | "document" | "vsdx";
 export const IMAGE_FORMATS: ExportFormat[] = ["png", "svg", "pdf", "html"];
 /** A view written as diagram code: one file per view, nothing to draw. */
 export const CODE_FORMATS: ExportFormat[] = ["mermaid", "plantuml"];
-export const DATA_FORMATS: ExportFormat[] = ["document", "components-csv", "connections-csv", "json"];
+export const DATA_FORMATS: ExportFormat[] = ["vsdx", "document", "components-csv", "connections-csv", "json"];
 
 /** One file, or one download per file. */
 export type Bundle = "one" | "separate";
@@ -93,6 +93,7 @@ const EXTENSION: Record<ExportFormat, string> = {
   "connections-csv": "csv",
   json: "json",
   document: "md",
+  vsdx: "vsdx",
 };
 
 /**
@@ -148,6 +149,7 @@ export function describeFiles(files: PlannedFile[]): string {
     const n = count(format);
     if (n) parts.push(`${n} ${word}${n === 1 ? "" : "s"}`);
   }
+  if (count("vsdx")) parts.push("the Visio drawing");
   if (count("document")) parts.push("the solution document");
   if (count("components-csv")) parts.push("the component list");
   if (count("connections-csv")) parts.push("the connection list");

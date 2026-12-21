@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
 import { toast } from "@/lib/editor/toast";
 import { hasAncestorIn } from "@/lib/diagram/layout/layout";
+import { lockedIds } from "@/lib/diagram/features/layers";
 
 /** A delete waiting for an answer about the components inside the containers being deleted. */
 export interface PendingDelete {
@@ -28,8 +29,19 @@ function deleteBoth(ids: string[], edgeIds: string[], withContents?: boolean) {
  * whether to keep those components or delete them too: a box selection or Select all picks up a
  * container's components along with it, and losing them by surprise was easy.
  */
-export function requestDelete(ids: string[], edgeIds: string[] = []) {
-  const nodes = getActiveSection(useDiagramStore.getState().diagram).nodes;
+export function requestDelete(requested: string[], edgeIds: string[] = []) {
+  const { diagram } = useDiagramStore.getState();
+  const nodes = getActiveSection(diagram).nodes;
+  // Locked shapes stay (unlock them first), as in Visio; the rest of the selection still goes.
+  const locked = lockedIds(nodes, diagram.layers);
+  const ids = requested.filter((id) => !locked.has(id));
+  const kept = requested.length - ids.length;
+  if (kept) {
+    toast.info(`${kept === 1 ? "A locked item was" : `${kept} locked items were`} not deleted`, {
+      description: "Unlock it in its details (or unlock its layer) to delete it.",
+    });
+    if (!ids.length && !edgeIds.length) return;
+  }
   const holding = nodes.filter(
     (node) => node.type === "container" && ids.includes(node.id) && nodes.some((child) => child.parentId === node.id),
   );

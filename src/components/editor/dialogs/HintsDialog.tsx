@@ -5,6 +5,9 @@ import { useDiagramStore } from "@/lib/diagram/store";
 import { HINT_ORDER, HINT_TITLES, diagramHints, type Hint } from "@/lib/diagram/features/hints";
 import { goTo } from "../canvas/canvasFocus";
 import { useDialogFocus } from "../shared/useDialogFocus";
+import { useReadOnly } from "../shared/viewMode";
+import { describeRule } from "@/lib/diagram/features/rules";
+import RulesSection from "./RulesSection";
 
 const SECTION_HEADING = "text-xs font-semibold uppercase tracking-wide text-zinc-500";
 
@@ -15,6 +18,18 @@ const SECTION_HEADING = "text-xs font-semibold uppercase tracking-wide text-zinc
 export default function HintsDialog({ onClose }: { onClose: () => void }) {
   const diagram = useDiagramStore((state) => state.diagram);
   const hints = useMemo(() => diagramHints(diagram), [diagram]);
+  const readOnly = useReadOnly();
+  const breaks = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const hint of hints) if (hint.ruleId) counts.set(hint.ruleId, (counts.get(hint.ruleId) ?? 0) + 1);
+    return counts;
+  }, [hints]);
+  // Rule breaks are listed per rule, under the rule's own words; the other kinds of hint one list each.
+  const groups = HINT_ORDER.flatMap((kind) =>
+    kind === "rule"
+      ? (diagram.rules ?? []).map((rule) => ({ key: `rule:${rule.id}`, title: describeRule(rule, diagram), items: hints.filter((hint) => hint.ruleId === rule.id) }))
+      : [{ key: kind, title: HINT_TITLES[kind], items: hints.filter((hint) => hint.kind === kind) }],
+  );
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog);
 
@@ -55,17 +70,16 @@ export default function HintsDialog({ onClose }: { onClose: () => void }) {
               Every component is connected and has an owner, and every connection has a protocol.
             </p>
           )}
-          {HINT_ORDER.map((kind) => {
-            const group = hints.filter((hint) => hint.kind === kind);
+          {groups.map(({ key, title, items: group }) => {
             if (!group.length) return null;
             return (
-              <section key={kind} className="flex flex-col gap-2">
+              <section key={key} className="flex flex-col gap-2">
                 <h3 className={SECTION_HEADING}>
-                  {HINT_TITLES[kind]} · {group.length}
+                  {key.startsWith("rule:") ? `Breaks: ${title}` : title} · {group.length}
                 </h3>
                 <ul className="flex flex-col gap-1">
                   {group.map((hint) => (
-                    <li key={`${hint.kind}:${hint.id}`}>
+                    <li key={`${hint.kind}:${hint.ruleId ?? ""}:${hint.id}`}>
                       <button
                         type="button"
                         className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -75,7 +89,9 @@ export default function HintsDialog({ onClose }: { onClose: () => void }) {
                           <span className="min-w-0 truncate font-medium">{hint.label}</span>
                           <span className="shrink-0 text-xs text-zinc-500">{hint.where}</span>
                         </span>
-                        {hint.kind === "open-comment" && <span className="line-clamp-2 text-xs text-zinc-500">{hint.message}</span>}
+                        {(hint.kind === "open-comment" || (hint.kind === "rule" && hint.message !== hint.label)) && (
+                          <span className="line-clamp-2 text-xs text-zinc-500">{hint.message}</span>
+                        )}
                       </button>
                     </li>
                   ))}
@@ -83,6 +99,7 @@ export default function HintsDialog({ onClose }: { onClose: () => void }) {
               </section>
             );
           })}
+          <RulesSection breaks={breaks} readOnly={readOnly} />
         </div>
         <div className="flex justify-end border-t border-zinc-200 bg-zinc-50 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-zinc-800 dark:bg-zinc-950/40">
           <button

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import PresentBar from "@/components/editor/PresentBar";
-import { presentTab, startPresenting, stopPresenting, usePresentation } from "@/components/editor/shared/presentation";
+import { flowSteps, presentStep, presentTab, setPresentingFlow, startPresenting, stopPresenting, usePresentation } from "@/components/editor/shared/presentation";
 import { createBlankDiagram } from "@/lib/diagram/factory";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
 
@@ -18,7 +18,10 @@ beforeEach(() => {
   stopPresenting();
 });
 afterEach(() => {
-  act(() => stopPresenting());
+  act(() => {
+    stopPresenting();
+    setPresentingFlow(false);
+  });
   cleanup();
 });
 
@@ -77,5 +80,44 @@ describe("PresentBar", () => {
     store().loadDiagram(createBlankDiagram());
     render(<PresentBar />);
     expect(screen.getByRole("toolbar").textContent).not.toMatch(/\d \/ \d/);
+  });
+
+  it("presents flow by flow: each connection in order, then the next tab, and back again", () => {
+    // Three components in a row on the first tab: Web → API → DB, drawn in reverse order.
+    store().addBlock({ x: 600, y: 0 });
+    const db = store().selectedNodeIds[0];
+    store().addBlock({ x: 300, y: 0 });
+    const api = store().selectedNodeIds[0];
+    store().addBlock({ x: 0, y: 0 });
+    const web = store().selectedNodeIds[0];
+    store().updateNodeLabel(web, "Web");
+    store().updateNodeLabel(api, "API");
+    store().updateNodeLabel(db, "DB");
+    store().addConnection({ source: api, target: db });
+    store().addConnection({ source: web, target: api });
+    store().updateConnection(active().edges![1].id, { label: "Orders", protocol: "REST" });
+    expect(flowSteps(store().diagram).map((edge) => edge.source)).toEqual([web, api]);
+
+    act(() => {
+      startPresenting();
+      setPresentingFlow(true);
+    });
+    render(<PresentBar />);
+    const bar = () => screen.getByRole("toolbar").textContent;
+    expect(bar()).toContain("2 steps");
+    expect((screen.getByRole("button", { name: "Back" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(bar()).toContain("Step 1 of 2: Web → API: Orders (REST)");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(bar()).toContain("Step 2 of 2: API → DB");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(active().name).toBe("Transition");
+    expect(usePresentation.getState().step).toBe(0);
+    // Back into the first tab: its flow shown complete.
+    act(() => presentStep(-1));
+    expect(active().name).toBe(tabNames()[0]);
+    expect(usePresentation.getState().step).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: "Flow by flow" }));
+    expect(usePresentation.getState()).toMatchObject({ flow: false, step: 0 });
   });
 });

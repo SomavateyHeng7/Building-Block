@@ -100,14 +100,22 @@ Why each looser part is there:
 directive in `src/lib/site/csp.ts` and check the browser console for `Refused to …` messages. A blocked resource fails
 quietly otherwise.
 
+### HSTS (`Strict-Transport-Security`)
+
+Off by default and turned on at the host, not in code: the proxy sends `max-age=<HSTS_MAX_AGE>` on pages served over
+HTTPS (`src/lib/site/hsts.ts`), read per request so no rebuild is needed. A wrong HSTS header is hard to undo (browsers
+remember it for `max-age` seconds), so once the site is confirmed to serve HTTPS only:
+
+1. Set `HSTS_MAX_AGE=300` and check the site still works everywhere it's used.
+2. Raise it over a few weeks: `86400` (a day), then `31536000` (a year). Values above two years are capped.
+3. Set `HSTS_INCLUDE_SUBDOMAINS=on` only if every subdomain of the site's domain serves HTTPS.
+
+`preload` is never sent: joining the browsers' preload list is a separate, hard-to-reverse decision.
+
 ### Deliberately not done (yet)
 
 - **A nonce for styles.** It would need every `style={…}` moved to classes or CSS variables set from script.
 - **Violation reports** (`report-to`). There's no endpoint to collect them.
-- **HSTS** (`Strict-Transport-Security`). It depends on the host serving HTTPS only; set it at the host or add it
-  here once that's confirmed. A wrong HSTS header is hard to undo, and `includeSubDomains` also affects every other
-  subdomain of the site's domain. Start with a short `max-age` (for example 300), raise it over a few weeks, and
-  only then think about `preload`.
 
 ## Files and exports are untrusted input, both ways
 
@@ -120,6 +128,7 @@ A diagram, legend or comment file can come from anyone, so what is read from it 
 | PlantUML export | PlantUML runs `%function()` calls (such as `%getenv`) found in text when it renders | `%` is written as `<U+0025>`; newlines are flattened so a name can't start a `!include` line |
 | Mermaid export | A name starting a new line (`click … call …`) | Names are flattened to one line and quoted |
 | CSV | Spreadsheet formulas (`=HYPERLINK(…)`) | `csvCell` prefixes risky cells (see [export](10-export.md)) |
+| Visio (`.vsdx`) | Text closing an XML attribute or element and adding shapes or formulas | `xmlText` escapes `& < > "` and drops characters XML can't hold; formulas are built only from numbers and shape ids, never from diagram text |
 | Viewer (`.html`) | Diagram text running as script in the downloaded page | Everything is HTML-escaped; pictures are `<img>` data addresses (images never run script); the logo must be a PNG/JPEG/WebP data address |
 
 `tests/lib/security.test.ts` holds hostile inputs for each. **Any new export or import must add one.**

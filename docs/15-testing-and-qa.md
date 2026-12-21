@@ -60,6 +60,14 @@ Library and jsdom are dev dependencies).
 | `tests/lib/diagram/layout/flowAdapter.test.ts` | 6 | Line paths and bends; change marks; unchanged nodes keep their objects (undo history shares them) |
 | `tests/lib/diagram/grouping.test.ts` | 11 | Grouping into a container and ungrouping, as one undo step; deleting a container asks about its components |
 | `tests/lib/diagram/export/exportMermaid.test.ts` | 7 | Sequence → Mermaid (aliases, arrows, protocol, escapes, autonumber, indented frames, activation marks) and back to the same sequence; which line each item is on; applying keeps colours, descriptions and links; errors |
+| `tests/lib/diagram/import/importGraphs.test.ts` | 8 | Mermaid flowcharts (shapes, links, chains, subgraphs, flowchart or components), Terraform (references, VPCs, glue left out or turned into connections, heredocs and comments), CSV lists (the exports back in, tabs, fields), drawing boxes and links |
+| `tests/lib/diagram/features/rules.test.ts` | 6 | Each kind of rule, matches by container depth, category, layer and technology, wording, Check on tabs and internal designs, reading from a file, the store and renamed fields |
+| `tests/lib/diagram/features/linkedViews.test.ts` | 5 | Showing on another tab, keeping copies the same (not place or size), internal designs, copies that stand on their own, unlinking, the file |
+| `tests/lib/diagram/layout/elkLayout.test.ts` | 2 | ELK: no overlaps, inside containers, following the flow either way; put in place only if the view hasn't changed, one undo step |
+| `tests/components/editor/dialogs/CommandPalette.test.tsx` | 7 | Matching, the registry, running by keyboard and click, going to tabs and components, view mode, arrow keys |
+| `tests/lib/diagram/import/importVisio.test.ts` | 18 | Visio pages, masters and styles, theme colours (quick style, fill style, variant), containers and groups, glued and touching connectors and their line ends (arrows, UML, crow's feet), Shape Data to details and fields (hidden and empty rows left out), text fields, master names, pictures, part paths, layers and locks, background pages skipped, refusals (stencils, older formats) |
+| `tests/lib/diagram/organising.test.ts` | 19 | Locks and layers in the store and on the canvas, fields and CSV filling, alt text suggestions, guides, grid and free spots, ruler steps, tidying a selection, merging an import's layers and fields |
+| `tests/components/editor/canvas/snapDrag.test.ts` | 3 | A dragged box snapping to a ruler guide before a farther box, to the grid, not with Alt, not to hidden boxes |
 | `tests/lib/diagram/import/import.test.ts` | 14 | XML reading (incl. very deep nesting); draw.io shapes, swimlanes, arrows and compressed pages; parents that loop or nest deep; Mermaid sequences with frames and activations; character codes past Unicode; refusals with reasons |
 | `tests/lib/diagram/sequence/sequenceFrames.test.ts` | 13 | Frames: wrapping steps, finding a frame from any marker, removing it whole, pairing markers up, moving within bounds, nested layout; activation bars and arrow ends; Mermaid round trip with nested frames, unclosed frames, colour boxes, activate lines, saved files; the code tokenizer; caption splitting |
 | `tests/lib/diagram/features/hints.test.ts` | 6 | Check before you share: quiet when complete; missing owners, protocols and unconnected components; no "unconnected" flood before any connections; internal designs without owners; flowcharts checked only for unconnected steps; the Flowchart template has nothing to flag |
@@ -98,7 +106,7 @@ Library and jsdom are dev dependencies).
 ## Browser tests (TesterArmy)
 
 The app is tested in a real browser by [TesterArmy](https://tester.army): an AI agent follows plain-language steps
-in a cloud browser. The tests are defined in **`testerarmy/tests.mjs`** (79, one or more per area of the app, each on
+in a cloud browser. The tests are defined in **`testerarmy/tests.mjs`** (84, one or more per area of the app, each on
 a desktop, tablet or phone screen) and copied into TesterArmy with `pnpm testerarmy:sync`, so they're reviewed with
 the code. Where the agent can't see or do something itself, a `javascript` step does it: hiding the native file
 pickers and handing the app a file, recording downloads, reading CSS classes and browser storage, measuring contrast.
@@ -224,6 +232,23 @@ a real device or a deployment setting, which is why they're here:
 - [ ] Phone: drawers open and close; tapping the palette adds; handles are visible; no zoom when typing.
 
 ## QA history
+
+**16 December 2026 (Phase 4):** the command palette, architecture rules, Mermaid flowchart, Terraform and CSV
+imports, presenting flow by flow, the thorough (ELK) layout and one component in many views, with 28 unit tests and a
+Playwright pass on the production build. ELK was also run over every template's tabs: no overlaps, every component
+inside its container. It found and fixed: **the thorough layout from the canvas menu left the view where it was**,
+so the new layout was mostly off screen (it now fits everything); and in the palette test script, the details panel's
+selects counted as options. Six browser tests were added; their `javascript` steps were run locally first.
+
+**16 December 2026 (organising):** QA of locking, layers, the grid, rulers and guides, tidying, fields filled from a
+CSV, alt text and Visio (`.vsdx`) import, with unit tests (`organising.test.ts`, `importVisio.test.ts`,
+`snapDrag.test.ts`) and a Playwright pass on the production build. It found and fixed: **dragging a locked box panned
+the canvas** (it now has React Flow's `nopan` class); **Delete on a locked box did nothing you could see** (it now
+says it was kept); **a box let go next to a ruler guide jumped back off it** (React Flow's last position report on
+letting go left out the snapping, so the canvas keeps where the last move put it); **the alt text's 'Write it for
+me' button sat in the field's label**, giving the field the button's name; and **pictures kept room for shapes on a
+hidden layer**. Four browser tests were added (lock and layers, rulers and guides, fields from a CSV and alt text,
+a Visio import with a small drawing built in), their `javascript` steps run locally first.
 
 **16 December 2026:** QA of the Visio-style connections branch (moving runs, end handles, captions, hops, line menu)
 and the UI round after it (right-click menus, zoom bar, presenting, line colours, own icons, legend boxes, PDF paper).

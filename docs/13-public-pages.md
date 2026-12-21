@@ -21,7 +21,7 @@ pricing is `max-w-5xl`.
 
 ## Footer — `src/components/landing/Footer.tsx`
 
-Product links (including **Pricing**), Get started links, © year, **Privacy**, **Contact**, and "Your diagrams are your files".
+Product links (including **Pricing**), Get started links, © year, **Privacy**, **Terms**, **Contact**, and "Your diagrams are your files".
 `CurrentYear.tsx` renders the year in the browser: the page is pre-rendered at build time, so a server-rendered
 year would be stale until the next deploy.
 
@@ -73,7 +73,7 @@ enforcement on changes that wording to "allows", and `/pricing` must say so too.
 
 - **New blank diagram** (default legend), **Open a diagram file** (the picker), or **drop a `.json` anywhere** on
   the page (a full-page overlay appears while a file is dragged over; leaving it means the drag left the window).
-- The three ways in (**New**, **Open**, **Import from draw.io or Mermaid**) sit in one row on wide screens.
+- The three ways in (**New**, **Open**, **Import from Visio, draw.io or Mermaid**) sit in one row on wide screens.
 - **Start from a template:** cards with the template's real `TemplatePreview` (the same picture as on the templates
   page), 2, 3 or 4 to a row as the screen widens. Recently used templates come first; each card says what is in it
   ("3 tabs: … · 3 to 6 components each"). A **Browse by category** row links to `/templates?category=Process` etc.
@@ -156,6 +156,16 @@ Shown by the proxy during maintenance (see [routing](03-routing.md#4-the-proxy-m
   tagline and a small landscape. Every page uses it unless it has its own `opengraph-image`.
 - All three need the site's address: `SITE_URL`, else Vercel's production domain (see [operations](16-operations.md)).
   The root layout sets it as `metadataBase`.
+
+## Terms of use — `src/app/terms/page.tsx`
+
+Plain-language terms: diagrams belong to the user and stay on their device (so backups are theirs to keep), acceptable
+use, what may be done with templates and icons, a note that import/export format names belong to their owners,
+paid plans governed by the agreement made with the buyer, no warranty and a liability cap. Linked from the footer,
+the pricing page, the contact page's help cards and the sitemap. Using the site is the agreement, so nothing is
+recorded, unlike the privacy notice. **When they change:** update `TERMS_UPDATED` and add a changelog line. **Before
+self-serve checkout:** add terms of sale (payment, renewal, cancellation, refunds) and a governing-law clause, and
+have the page reviewed by someone qualified in the law that applies to Somatech.
 
 ## Error pages
 

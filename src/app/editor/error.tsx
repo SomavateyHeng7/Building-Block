@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import ErrorDetails from "@/components/app/ErrorDetails";
 import { useDiagramStore } from "@/lib/diagram/store";
 import { downloadDiagramJson, hasContent } from "@/lib/diagram/persistence/file";
 
@@ -57,6 +58,7 @@ export default function EditorError({ error, retry }: { error: Error & { digest?
           Start page
         </Link>
       </div>
+      <ErrorDetails error={error} digest={error.digest} />
     </div>
   );
 }

@@ -64,6 +64,9 @@ export default function Footer() {
             <Link href="/privacy" className="hover:text-zinc-900 dark:hover:text-zinc-100">
               Privacy
             </Link>
+            <Link href="/terms" className="hover:text-zinc-900 dark:hover:text-zinc-100">
+              Terms
+            </Link>
             <Link href="/contact" className="hover:text-zinc-900 dark:hover:text-zinc-100">
               Contact
             </Link>

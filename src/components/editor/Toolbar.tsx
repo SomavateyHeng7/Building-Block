@@ -1,7 +1,11 @@
 "use client";
 
+import { hiddenIds } from "@/lib/diagram/features/layers";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useRegisterCommands } from "./shared/commands";
+import { reportIfStaleApp } from "@/lib/editor/staleApp";
+import { addImportAsTabs } from "./shared/importAsTabs";
 import { useReactFlow } from "@xyflow/react";
 import { useTheme } from "next-themes";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
@@ -29,14 +33,14 @@ import {
   renderSvg,
   type RenderedComposite,
 } from "@/lib/diagram/export/export";
-import { DATA_FORMATS, IMAGE_FORMATS, describeFiles, planExport, type ExportFormat, type ExportView } from "@/lib/diagram/export/exportPlan";
+import { CODE_FORMATS, DATA_FORMATS, IMAGE_FORMATS, describeFiles, planExport, type ExportFormat, type ExportView } from "@/lib/diagram/export/exportPlan";
 import HistoryDialog from "./dialogs/HistoryDialog";
 import { buildViewerHtml } from "@/lib/diagram/export/exportViewer";
 import { solutionDocument } from "@/lib/diagram/export/exportDocument";
 import { codeForView } from "@/lib/diagram/export/exportCode";
 import { createZip } from "@/lib/editor/zip";
 import ExportDialog, { type ExportChoice, type ExportPrefs } from "./dialogs/ExportDialog";
-import ImportDialog, { describeImport } from "./dialogs/ImportDialog";
+import ImportDialog from "./dialogs/ImportDialog";
 import { toast } from "@/lib/editor/toast";
 import { useUnsavedGuard } from "./shared/useUnsavedGuard";
 import { Icon } from "./shared/Icon";
@@ -62,7 +66,7 @@ const DIVIDER ="mx-1 hidden h-5 w-px bg-zinc-200 sm:block dark:bg-zinc-800";
 const EXPORT_PREFS_KEY = "bb:export";
 /** Earlier versions remembered only the picture style, under this key. */
 const OLD_EXPORT_THEME_KEY = "bb:exportTheme";
-const ALL_FORMATS = [...IMAGE_FORMATS, ...DATA_FORMATS];
+const ALL_FORMATS = [...IMAGE_FORMATS, ...CODE_FORMATS, ...DATA_FORMATS];
 
 /** The last export's choices, so the dialog opens the way it was left. */
 function readExportPrefs(): ExportPrefs {
@@ -128,7 +132,7 @@ function FileMenu({
   const items = [
     { label: "New diagram", run: onNew, keys: "" },
     { label: "Open…", run: onOpen, keys: "" },
-    ...(onImport ? [{ label: "Import draw.io or Mermaid…", run: onImport, keys: "" }] : []),
+    ...(onImport ? [{ label: "Import Visio, draw.io or Mermaid…", run: onImport, keys: "" }] : []),
     { label: "Save", run: onSave, keys: `${mod}S` },
     ...(onHistory ? [{ label: "Version history…", run: onHistory, keys: "" }] : []),
     ...(onMergeComments ? [{ label: "Merge comments from a file…", run: onMergeComments, keys: "" }] : []),
@@ -294,6 +298,18 @@ export default function Toolbar({
   const readOnly = useReadOnly();
 
   const section = getActiveSection(diagram);
+  const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  useRegisterCommands("toolbar", [
+    { id: "new", label: "New diagram", group: "File", words: "blank", run: () => handleNew() },
+    { id: "open", label: "Open a diagram…", group: "File", words: "file", run: () => handleOpen() },
+    { id: "save", label: "Save", group: "File", keys: `${mod}S`, run: () => void saveDiagramToFile() },
+    { id: "save-as", label: supportsFilePicker() ? "Save as…" : "Download a copy", group: "File", run: () => void saveDiagramToFile({ saveAs: true }) },
+    { id: "export", label: "Export…", group: "File", words: "download png svg pdf csv picture", run: () => setExportOpen(true) },
+    { id: "import", label: "Import Visio, draw.io or Mermaid…", group: "File", words: "vsdx terraform csv", edits: true, run: () => setImportOpen(true) },
+    { id: "history", label: "Version history…", group: "File", words: "checkpoint restore", edits: true, run: () => setHistoryOpen(true) },
+    { id: "theme", label: resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode", group: "View", words: "theme colour", run: () => setTheme(resolvedTheme === "dark" ? "light" : "dark") },
+    { id: "start-page", label: "Back to the start page", group: "File", words: "home close", run: () => handleLeave() },
+  ]);
 
   function handleNew() {
     guardUnsaved(() => startDiagram(createBlankDiagram()));
@@ -322,13 +338,14 @@ export default function Toolbar({
    * before anything is drawn, and a connection is only drawn once its ends have been measured, so this counts
    * what's on the page rather than asking React Flow.
    */
-  async function waitForSection(nodeCount: number, edgeCount: number) {
+  /** Waits for the canvas to draw a view: `nodeCount` in all, of which `shownCount` aren't on a hidden layer. */
+  async function waitForSection(nodeCount: number, edgeCount: number, shownCount = nodeCount) {
     for (let attempt = 0; attempt < 40; attempt++) {
       await nextFrames();
       const canvas = document.querySelector(".react-flow__viewport");
       if (
         getNodes().length === nodeCount &&
-        canvas?.querySelectorAll(".react-flow__node").length === nodeCount &&
+        canvas?.querySelectorAll(".react-flow__node").length === shownCount &&
         canvas.querySelectorAll(".react-flow__edge").length === edgeCount
       ) {
         return;
@@ -395,6 +412,7 @@ export default function Toolbar({
       // Render each pictured view once, in whichever forms the chosen formats need.
       const pages = new Map<string, RenderedComposite>();
       const svgs = new Map<string, Blob>();
+      const alts = new Map<string, string>();
       if (pictured.length) {
         await inTheme(choice.theme, async () => {
           for (const target of pictured) {
@@ -403,12 +421,17 @@ export default function Toolbar({
             const view = getActiveSection(useDiagramStore.getState().diagram);
             // A sequence tab is one sheet drawn at its full size; a canvas is the area its nodes cover.
             const sheet = view.sequence ? await waitForSequenceSheet() : null;
-            if (!view.sequence) await waitForSection(view.nodes.length, view.edges?.length ?? 0);
+            if (!view.sequence) {
+              // What a hidden layer hides isn't drawn, nor are the connections to it.
+              const hidden = hiddenIds(view.nodes, diagram.layers);
+              const edges = (view.edges ?? []).filter((edge) => !hidden.has(edge.source) && !hidden.has(edge.target)).length;
+              await waitForSection(view.nodes.length, edges, view.nodes.length - hidden.size);
+            }
             const viewport = sheet ?? document.querySelector<HTMLElement>(".react-flow__viewport");
             if (!viewport) throw new Error("The canvas isn't showing");
             const options = {
               viewport,
-              bounds: sheet ? { x: 0, y: 0, width: sheet.offsetWidth, height: sheet.offsetHeight } : getNodesBounds(getNodes()),
+              bounds: sheet ? { x: 0, y: 0, width: sheet.offsetWidth, height: sheet.offsetHeight } : getNodesBounds(getNodes().filter((node) => !node.hidden)),
               title: exportTitle(diagram, view),
               // While a comparison is shown, the picture's legend says what the change colours mean.
               // Left out entirely when the person chose a picture without a legend.
@@ -420,7 +443,9 @@ export default function Toolbar({
                 : [],
               dark: choice.theme === "dark",
               branding: diagram.branding,
+              alt: view.parent ? undefined : view.alt,
             };
+            if (options.alt) alts.set(target.id, options.alt);
             if (needs("png") || needs("pdf")) pages.set(target.id, await renderComposite(options));
             if (needs("svg") || needs("html")) svgs.set(target.id, await renderSvg(options));
           }
@@ -433,6 +458,7 @@ export default function Toolbar({
           views.map(async (view) => ({
             label: view.tabLabel ? `${view.tabLabel} › ${view.label}` : view.label,
             svg: await svgs.get(view.id)!.text(),
+            alt: alts.get(view.id),
           })),
         );
         return new Blob([buildViewerHtml(diagram.name || "Diagram", pagesForViewer, choice.theme === "dark", diagram.branding)], { type: "text/html" });
@@ -447,7 +473,10 @@ export default function Toolbar({
           case "png":
             return canvasToPng(pages.get(file.views[0].id)!.canvas);
           case "pdf":
-            return pdfFromPages(file.views.map((view) => pages.get(view.id)!), choice.pdfPage);
+            return pdfFromPages(file.views.map((view) => pages.get(view.id)!), choice.pdfPage, {
+              title: diagram.name,
+              subject: file.views.flatMap((view) => (alts.get(view.id) ? [alts.get(view.id)!] : [])).join(" "),
+            });
           case "svg":
             return svgs.get(file.views[0].id)!;
           case "html":
@@ -465,6 +494,17 @@ export default function Toolbar({
             return connectionsCsv(diagram);
           case "json":
             return new Blob([JSON.stringify(diagram, null, 2)], { type: "application/json" });
+          case "vsdx": {
+            const { buildVsdx } = await import("@/lib/diagram/export/exportVisio");
+            const { bytes, skipped } = buildVsdx(diagram);
+            if (skipped.length) {
+              toast.warning(`Left ${skipped.length === 1 ? "a sequence tab" : `${skipped.length} sequence tabs`} out of the Visio drawing`, {
+                description: "Visio has no sequence diagrams without its UML stencils. Export them as Mermaid or PNG instead.",
+                details: skipped,
+              });
+            }
+            return new Blob([bytes as BlobPart], { type: "application/vnd.ms-visio.drawing" });
+          }
         }
       };
 
@@ -498,7 +538,7 @@ export default function Toolbar({
       }
     } catch (error) {
       console.error(error);
-      toast.error("Couldn't export", {
+      if (!reportIfStaleApp(error)) toast.error("Couldn't export", {
         description: "Please try again. If it keeps failing, save the diagram with File → Save so your work is safe.",
       });
     } finally {
@@ -613,9 +653,7 @@ export default function Toolbar({
           onClose={() => setImportOpen(false)}
           onImport={(result) => {
             setImportOpen(false);
-            useDiagramStore.getState().addImportedSections(result.sections, result.legend);
-            const { title, details } = describeImport(result);
-            toast.success(title, { description: "Added after the other tabs. Undo removes them again.", details });
+            addImportAsTabs(result);
           }}
         />
       )}

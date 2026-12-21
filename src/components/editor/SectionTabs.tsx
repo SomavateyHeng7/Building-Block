@@ -9,6 +9,7 @@ import { diagramHints } from "@/lib/diagram/features/hints";
 import { useUntouchedNewDiagram } from "@/lib/diagram/persistence/file";
 import { Icon } from "./shared/Icon";
 import { useReadOnly } from "./shared/viewMode";
+import { useRegisterCommands, type Command } from "./shared/commands";
 
 const TAB_ACTION =
   "inline-flex min-h-0 items-center justify-center rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900 pointer-coarse:p-2 dark:hover:bg-zinc-800 dark:hover:text-zinc-100";
@@ -23,17 +24,23 @@ export default function SectionTabs() {
   const duplicateSection = useDiagramStore((state) => state.duplicateSection);
 
   const comments = useDiagramStore((state) => state.diagram.comments);
-  const hints = useMemo(() => diagramHints({ sections, comments }), [sections, comments]);
+  const rules = useDiagramStore((state) => state.diagram.rules);
+  const hints = useMemo(() => diagramHints({ sections, comments, rules }), [sections, comments, rules]);
   // A template nobody has touched yet has plenty of blanks (owners, protocols): true, but not worth a number yet.
   const untouched = useUntouchedNewDiagram();
   const hintCount = untouched ? 0 : hints.length;
-  // Amber is for what is probably a slip (a component nothing connects to, an open comment); gaps are grey.
-  const urgent = hints.some((hint) => hint.kind === "unconnected" || hint.kind === "open-comment");
+  // Amber is for what is probably a slip (a broken rule, a component nothing connects to, an open comment); gaps are grey.
+  const urgent = hints.some((hint) => hint.kind === "rule" || hint.kind === "unconnected" || hint.kind === "open-comment");
   const readOnly = useReadOnly();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [comparing, setComparing] = useState(false);
   const [checking, setChecking] = useState(false);
+  const architectureTabs = sections.filter((section) => section.kind !== "sequence").length;
+  useRegisterCommands("tabs", [
+    ...(architectureTabs ? [{ id: "check", label: "Check before you share", group: "Edit", words: "hints rules problems review", run: () => setChecking(true) } satisfies Command] : []),
+    ...(architectureTabs > 1 ? [{ id: "compare", label: "Compare two tabs", group: "View", words: "diff changes", run: () => setComparing(true) } satisfies Command] : []),
+  ]);
   const tablist = useRef<HTMLDivElement>(null);
   // Escape leaves the name as it was; some browsers blur the field as it goes, which must not save.
   const cancelledRename = useRef(false);

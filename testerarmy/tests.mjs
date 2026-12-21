@@ -51,6 +51,22 @@ Object.defineProperty(window, "showOpenFilePicker", { value: async () => [handle
 Object.defineProperty(window, "showSaveFilePicker", { value: async () => { throw new DOMException("cancelled", "AbortError"); }, configurable: true });
 ${ok}`,
   );
+// A file input can't be driven through the native picker, so the file is handed to it directly.
+const putFile = (title, selector, parts, name, type) =>
+  js(
+    title,
+    `const input = document.querySelector(${JSON.stringify(selector)});
+if (!input) ${fail('"the file input isn\'t on the page"')}
+const data = new DataTransfer();
+data.items.add(new File([${parts}], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
+input.files = data.files;
+input.dispatchEvent(new Event("change", { bubbles: true }));
+${ok}`,
+  );
+// A small Visio drawing (made by tests/lib/diagram/import/importVisio.test.ts's builder): a "Checkout" page with a
+// "Back office" container holding Billing (Shape Data: Cost 120, on the Finance layer) and Ledger DB, a Paid?
+// decision, an Internet cloud, and two connectors.
+const SAMPLE_VSDX = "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";
 const exportPngOnly = [
   act("Click 'Export'."),
   act(
@@ -427,7 +443,7 @@ ${ok}`,
     settings: desktop,
     steps: [
       consent,
-      act("Click 'Import from draw.io or Mermaid'."),
+      act("Click 'Import from Visio, draw.io or Mermaid'."),
       act(
         "Paste this text into the dialog's text box, keeping the line breaks, then click 'Open':\nsequenceDiagram\n  title Login\n  actor User\n  User->>App: Sign in\n  App-->>User: Welcome",
       ),
@@ -441,7 +457,7 @@ ${ok}`,
     steps: [
       ...openTemplate("L0 Architecture"),
       remember("tabs", "[role=tab]"),
-      act("Open the 'File' menu and choose 'Import draw.io or Mermaid…'."),
+      act("Open the 'File' menu and choose 'Import Visio, draw.io or Mermaid…'."),
       js(
         "Paste the draw.io diagram into the import box",
         `const box = document.querySelector("[role=dialog] textarea");
@@ -469,7 +485,7 @@ ${ok}`,
     settings: desktop,
     steps: [
       consent,
-      act("Click 'Import from draw.io or Mermaid'."),
+      act("Click 'Import from Visio, draw.io or Mermaid'."),
       act("Paste this text into the dialog's text box, keeping the line break, then click 'Open':\nflowchart LR\n  A --> B"),
       assert("The dialog shows an error telling you to import a draw.io file instead."),
     ],
@@ -1522,6 +1538,162 @@ ${ok}`,
       assert("'Cache' has a dashed outline and its name is larger and bold."),
       act("Press Ctrl+Z (Cmd+Z on a Mac) three times."),
       assert("'Cache' looks as it did at the start: a solid outline and its usual text."),
+    ],
+  },
+  {
+    title: "Locked shapes stay put, and layers hide and show shapes together",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the 'Load Balancer' component to select it."),
+      act("In the details panel on the right, turn on the 'Lock' switch."),
+      assert("A small lock badge shows at the top right corner of 'Load Balancer', and it has no resize handles."),
+      act("Drag 'Load Balancer' about 150 pixels to the right and let go."),
+      assert("'Load Balancer' is still where it was: a locked component can't be moved."),
+      act("With 'Load Balancer' still selected, press the Delete key."),
+      assert("'Load Balancer' is still on the canvas, and a message says a locked item was not deleted."),
+      act("In the details panel, open the 'Layer' list and choose 'New layer…'."),
+      act("Click an empty part of the canvas so nothing is selected, then scroll the details panel down to 'Layers'."),
+      assert("The 'Layers' list has 'Layer 1' with a count of 1."),
+      act("Click the eye button next to 'Layer 1' to hide it."),
+      assert("'Load Balancer' and the connections to it are no longer shown on the canvas; everything else still is."),
+      act("Click the eye button next to 'Layer 1' again."),
+      assert("'Load Balancer' and its connections are shown again."),
+    ],
+  },
+  {
+    title: "Rulers and guides: boxes snap to a guide dragged out of a ruler",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click an empty part of the canvas so nothing is selected, then in the details panel scroll down to 'Grid and rulers' and turn on 'Rulers'."),
+      assert("Rulers with numbers run along the top and left edges of the canvas."),
+      act("Press the mouse on the left ruler, about level with the middle of the canvas, drag right onto the canvas to a point just left of the 'Load Balancer' component, and let go."),
+      assert("A thin vertical guide line runs from top to bottom of the canvas where you let go."),
+      js(
+        "There is one vertical guide",
+        `const guides = document.querySelectorAll('[role="separator"][aria-orientation="vertical"]');
+if (guides.length !== 1) ${fail('"found " + guides.length + " vertical guides"')}
+${ok}`,
+      ),
+      act("In the details panel, under 'Grid and rulers', click 'Lines'."),
+      assert("The canvas background shows a grid of fine lines instead of dots."),
+      act("Double-click the vertical guide line."),
+      assert("The guide line is gone."),
+    ],
+  },
+  {
+    title: "Fields filled from a spreadsheet, and alt text written for you",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click an empty part of the canvas so nothing is selected, then scroll the details panel down to 'Fields'."),
+      putFile("Read a CSV of owners and costs", 'input[type=file][accept=".csv,text/csv"]', JSON.stringify("Name,Owner,Cost\nLoad Balancer,Platform team,30\nNot here,x,1\n"), "fields.csv", "text/csv"),
+      assert("A message says 1 item was filled in, the field 'Cost' was added, and 1 row matched no component ('Not here')."),
+      act("Click the 'Load Balancer' component to select it."),
+      assert("In the details panel, Owner is 'Platform team' and under 'Fields' Cost is 30."),
+      act("In the details panel, next to 'Alt text', click 'Write it for me'."),
+      assert("The Alt text box now describes Load Balancer: it's in Application Tier and receives requests from Web Front End and Admin Console."),
+    ],
+  },
+  {
+    title: "A Visio drawing (.vsdx) is imported as a new tab",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click 'File', then 'Import Visio, draw.io or Mermaid…'."),
+      assert("An 'Import from Visio, draw.io or Mermaid' dialog is open."),
+      putFile("Choose a Visio drawing", 'input[aria-label="Choose a file to import"]', "Uint8Array.from(atob(" + JSON.stringify(SAMPLE_VSDX) + "), (c) => c.charCodeAt(0))", "Checkout.vsdx", "application/vnd.ms-visio.drawing"),
+      assert("The dialog closes, a new tab 'Checkout' is open, and a message says it was imported with 4 components and 2 connections."),
+      assert("The canvas shows a 'Back office' container holding 'Billing' and 'Ledger DB' joined by a 'Writes' line, plus 'Paid?' (a diamond) and 'Internet' (a cloud) joined by a dashed 'Checks' line."),
+      act("Click 'Billing'."),
+      assert("In the details panel, under 'Fields', Cost is 120, and its Layer is 'Finance'."),
+    ],
+  },
+  {
+    title: "Ctrl/⌘+K opens a command palette that runs commands and goes to components",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click an empty part of the canvas, then press Ctrl+K (Cmd+K on a Mac)."),
+      assert("A box opens near the top of the screen asking you to type a command, or a tab or component to go to, with a list of commands under it."),
+      act("Type 'rulers' and press Enter."),
+      assert("The palette closes and rulers with numbers appear along the top and left edges of the canvas."),
+      act("Press Ctrl+K (Cmd+K on a Mac) again, type 'cache' and press Enter."),
+      assert("The 'Cache' component is selected and the details panel shows it."),
+    ],
+  },
+  {
+    title: "Your own architecture rules are checked in Check before you share",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click 'Check' at the right end of the tab bar."),
+      act("At the bottom of the 'Check before you share' dialog, under 'Your rules', choose 'Allowed protocols' in the 'Add a rule' list."),
+      act("In the 'Allowed protocols' box that appears, replace the text with: HTTPS, SQL"),
+      assert("A group headed 'Breaks: Connections of any component use HTTPS, SQL' lists the connections using other protocols (such as HTTP, AMQP, Redis and OIDC), and the rule says it is broken in several places."),
+      act("Click 'Remove' next to the rule."),
+      assert("The rule and its group of broken places are gone."),
+    ],
+  },
+  {
+    title: "Terraform, CSV and Mermaid flowcharts are drawn for you on import",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click 'File', then 'Import Visio, draw.io or Mermaid…'."),
+      putFile(
+        "Choose a Terraform file",
+        'input[aria-label="Choose a file to import"]',
+        JSON.stringify('resource "aws_lambda_function" "orders" {\n  function_name = "orders-api"\n  environment { variables = { Q = aws_sqs_queue.jobs.url } }\n}\nresource "aws_sqs_queue" "jobs" { name = "jobs" }\nresource "aws_iam_role" "r" { name = "r" }\n'),
+        "main.tf",
+        "text/plain",
+      ),
+      assert("A new tab 'main' shows two components, 'orders-api' (AWS Lambda) and 'jobs' (Amazon SQS), joined by a line from orders-api to jobs; a message says a resource that configures others was left out."),
+      act("Click 'File', then 'Import Visio, draw.io or Mermaid…' again."),
+      act("In the 'Or paste' box, paste this text (keeping the line breaks):\nflowchart TD\n  A([Start]) --> B{Paid?}\n  B -->|Yes| C[Ship]\n  B -->|No| D[Remind]\n  C --> E([End])"),
+      act("Click 'Add as new tabs'."),
+      assert("A new tab shows a flowchart from top to bottom: a 'Start' pill, a 'Paid?' diamond, 'Ship' and 'Remind' boxes with lines labelled Yes and No, and an 'End' pill, with nothing overlapping."),
+    ],
+  },
+  {
+    title: "Presenting flow by flow highlights one connection at a time",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click the Present button (the play triangle) in the toolbar."),
+      act("In the small bar at the bottom of the screen, click 'Flow by flow'."),
+      assert("The bar says how many steps the tab has, e.g. '8 steps: → to start'."),
+      act("Press the right arrow key once."),
+      assert("One connection and the two components it joins stand out in blue; the connections still to come and the components they reach are faded. The bar reads 'Step 1 of 8' and names the two components."),
+      act("Press the right arrow key twice more, then the left arrow key once."),
+      assert("The bar reads 'Step 2 of 8', with that step's connection highlighted."),
+      act("Press Escape."),
+      assert("The presentation ends and the editor is back, with nothing faded."),
+    ],
+  },
+  {
+    title: "One component shown on two tabs stays the same on both",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Click '+ Add tab' in the tab bar, then click the 'Overview' tab to go back."),
+      act("Click the 'Load Balancer' component, then in the details panel choose the new tab in the 'Show on another tab' list."),
+      assert("A message says it's shown on the new tab, and 'Load Balancer' now has a small purple badge with a link symbol and '2' at its bottom-left corner. The details panel says it's also shown in 1 other view."),
+      act("Click the new tab, click 'Load Balancer' there, and change its Label in the details panel to 'Edge Balancer'."),
+      act("Click the 'Overview' tab."),
+      assert("On Overview the component is now called 'Edge Balancer' too, in its original place."),
+    ],
+  },
+  {
+    title: "Thorough layout lays the whole diagram out without overlaps",
+    settings: desktop,
+    steps: [
+      ...openTemplate("Three-tier web application"),
+      act("Right-click an empty part of the canvas and choose 'Thorough layout'."),
+      assert("After a moment the diagram is laid out again from left to right and fits the screen: every component is inside its container, no boxes overlap, and the connections still join the same components."),
+      act("Press Ctrl+Z (Cmd+Z on a Mac)."),
+      assert("Everything is back where it was before."),
     ],
   },
 ];

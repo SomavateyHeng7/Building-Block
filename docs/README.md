@@ -33,6 +33,7 @@ New to the codebase? Read 1 → 4 first, then whichever area you're working on.
 | 17 | [Decision log](17-decision-log.md) | Every significant decision, the alternatives, and why we chose what we did |
 | 18 | [File reference](18-file-reference.md) | Every file in the repository and what it is for |
 | 19 | [How to change things](19-how-to.md) | Recipes: add a template, an export format, a store action; bump the privacy notice |
+| 20 | [Visio Plan 2 parity](20-visio-parity.md) | Every Visio premium feature, its status here, and the phases that close the gaps |
 
 ## Glossary
 

@@ -849,7 +849,7 @@ function ConnectionEdgeComponent({
           them up through the portal), so clicking, double-clicking and right-clicking it act on this line. */}
       {props.label && !editing && (
         <EdgeLabelRenderer>
-          <div className="bb-caption-layer nodrag nopan" style={{ zIndex: layer }}>
+          <div className={`bb-caption-layer nodrag nopan${data?.flow ? ` bb-flow-${data.flow}` : ""}`} style={{ zIndex: layer }}>
             <svg
               className={draggable ? "bb-caption-movable" : undefined}
               style={endDrag ? { opacity: 0.3 } : undefined}

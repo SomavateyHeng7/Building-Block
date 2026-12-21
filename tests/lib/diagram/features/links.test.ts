@@ -39,7 +39,8 @@ describe("links on components", () => {
 
   it("goes into the component list", () => {
     const rows = componentRows(diagramWith("https://wiki.example.com/adr/12"));
-    expect(rows[0].at(-1)).toBe("Link");
-    expect(rows[1].at(-1)).toBe("https://wiki.example.com/adr/12");
+    const column = rows[0].indexOf("Link");
+    expect(column).toBeGreaterThan(-1);
+    expect(rows[1][column]).toBe("https://wiki.example.com/adr/12");
   });
 });

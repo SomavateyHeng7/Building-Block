@@ -10,7 +10,8 @@ import {
 import { CHANGE_COLORS, type ChangeMarks } from "../features/compare";
 import { parentsFirst } from "./layout";
 import { parallelShifts, type EndShift } from "./routing";
-import type { DiagramEdge, DiagramNode, DiagramNodeData, LineEndMark, Position } from "../types";
+import type { DiagramEdge, DiagramNode, DiagramNodeData, Layer, LineEndMark, Position } from "../types";
+import { hiddenIds, lockedIds } from "../features/layers";
 import { isBuiltInMark, lineEnds } from "../lineEnds";
 
 export type FlowNode = Node<DiagramNodeData>;
@@ -29,6 +30,8 @@ export interface ConnectionEdgeData extends Record<string, unknown> {
   shift?: EndShift;
   /** The ends React Flow's arrows can't draw (crow's foot, diamonds…), drawn by the line itself. */
   marks?: EdgeMarks;
+  /** Presenting flow by flow: the step being shown, or one still to come (its caption fades with it). */
+  flow?: "now" | "later";
   /** Where along its side each end joins, 0–1 (`DiagramEdge.sourceAt` / `targetAt`); absent is the middle. */
   sourceAt?: number;
   targetAt?: number;
@@ -49,7 +52,7 @@ export interface EdgeMarks {
 export type FlowEdge = Edge<ConnectionEdgeData, "connection">;
 
 // The flow node last made for each diagram node, reused while the node, its selection and its mark are the same.
-const flowNodeCache = new WeakMap<DiagramNode, { selected: boolean; className: string | undefined; flow: FlowNode }>();
+const flowNodeCache = new WeakMap<DiagramNode, { selected: boolean; className: string | undefined; hidden: boolean; flow: FlowNode }>();
 
 /**
  * React Flow needs parents before their children, so containers are listed first, outer ones before the
@@ -62,7 +65,15 @@ const flowNodeCache = new WeakMap<DiagramNode, { selected: boolean; className: s
  * remount, measuring its label each time: a few frames a second on big diagrams. Unchanged nodes now keep their
  * object, and changed ones say their size (already known) so their dots are kept.
  */
-export function toFlowNodes(nodes: DiagramNode[], selectedIds: ReadonlySet<string>, marks?: ChangeMarks | null): FlowNode[] {
+export function toFlowNodes(
+  nodes: DiagramNode[],
+  selectedIds: ReadonlySet<string>,
+  marks?: ChangeMarks | null,
+  /** The diagram's layers: shapes on a hidden one aren't shown, those on a locked one are locked. */
+  layers?: readonly Layer[],
+): FlowNode[] {
+  const locked = lockedIds(nodes, layers);
+  const hiddenNodes = hiddenIds(nodes, layers);
   const ordered = [
     ...parentsFirst(nodes.filter((node) => node.type === "container")),
     ...nodes.filter((node) => node.type !== "container"),
@@ -72,9 +83,13 @@ export function toFlowNodes(nodes: DiagramNode[], selectedIds: ReadonlySet<strin
     const changed = marks?.nodes.has(node.id) ? `bb-change bb-change-${marks.nodes.get(node.id)}` : undefined;
     // A free line's box takes no clicks itself, only the line does (`FreeLineNode`): a slanting line doesn't cover what's under it.
     const freeLine = node.data.kind === "text" && node.data.line ? "bb-free-line" : undefined;
-    const className = [changed, freeLine].filter(Boolean).join(" ") || undefined;
+    // A locked box shows no resize handles and a lock when selected (globals.css).
+    // "nopan" too: dragging a locked box does nothing, rather than moving the whole canvas under it.
+    const lock = locked.has(node.id) ? "bb-locked nopan" : undefined;
+    const className = [changed, freeLine, lock].filter(Boolean).join(" ") || undefined;
+    const hidden = hiddenNodes.has(node.id);
     const cached = flowNodeCache.get(node);
-    if (cached && cached.selected === selected && cached.className === className) return cached.flow;
+    if (cached && cached.selected === selected && cached.className === className && cached.hidden === hidden) return cached.flow;
     const flow: FlowNode = {
       id: node.id,
       type: node.type,
@@ -87,16 +102,18 @@ export function toFlowNodes(nodes: DiagramNode[], selectedIds: ReadonlySet<strin
       zIndex: node.zIndex,
       selected,
       className,
+      ...(lock ? { draggable: false, deletable: false } : {}),
+      ...(hidden ? { hidden: true } : {}),
       // The name a screen reader gives the box when focus lands on it (the live region says the rest).
       ariaLabel:
         node.data.kind === "text" && node.data.line
           ? `Line${node.data.label ? `: ${node.data.label.slice(0, 80)}` : ""}`
           : node.type === "text"
           ? `Text: ${node.data.label.slice(0, 80) || "empty"}`
-          : `${node.data.label || "Untitled"}, ${node.type === "container" ? "container" : "component"}`,
+          : `${node.data.label || "Untitled"}, ${node.type === "container" ? "container" : "component"}${lock ? ", locked" : ""}${node.data.alt ? `. ${node.data.alt.slice(0, 300)}` : ""}`,
       data: node.data,
     };
-    flowNodeCache.set(node, { selected, className, flow });
+    flowNodeCache.set(node, { selected, className, hidden, flow });
     return flow;
   });
 }
@@ -131,6 +148,9 @@ export function fromFlowNodes(flowNodes: FlowNode[], previous: readonly DiagramN
       parentId: node.parentId,
       zIndex: node.zIndex,
       data: node.data,
+      // Not React Flow's: kept from the diagram's own node.
+      ...(old?.locked ? { locked: true as const } : {}),
+      ...(old?.layer ? { layer: old.layer } : {}),
     };
   });
 }
@@ -171,6 +191,8 @@ export function toFlowEdges(
   numbered = false,
   /** Node id → name, so a connection can be named by its ends. */
   names?: ReadonlyMap<string, string>,
+  /** Nodes not shown (on a hidden layer): their connections aren't either. */
+  hiddenNodes?: ReadonlySet<string>,
 ): FlowEdge[] {
   const shifts = parallelShifts(edges);
   const isSelected = (id: string) => (typeof selected === "string" || selected === null ? id === selected : selected.has(id));
@@ -212,6 +234,7 @@ export function toFlowEdges(
       ariaLabel: `Connection from ${names?.get(edge.source) ?? "a component"} to ${names?.get(edge.target) ?? "a component"}${caption ? `: ${caption}` : ""}`,
       data: { shape: edge.shape ?? "step", ...(drawnEnds ? { marks: drawnEnds } : {}), ...(edge.sourceAt !== undefined ? { sourceAt: edge.sourceAt } : {}), ...(edge.targetAt !== undefined ? { targetAt: edge.targetAt } : {}), ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(edge.endRuns ? { endRuns: edge.endRuns } : {}), ...(edge.labelOffset ? { labelOffset: edge.labelOffset } : {}), ...(shift ? { shift } : {}) },
       selected: isSelected(edge.id),
+      ...(hiddenNodes?.has(edge.source) || hiddenNodes?.has(edge.target) ? { hidden: true } : {}),
       interactionWidth: 24,
       label: caption || undefined,
       labelBgPadding: [6, 3] as [number, number],

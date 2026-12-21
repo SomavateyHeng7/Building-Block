@@ -9,6 +9,8 @@ import type { Branding } from "../types";
 
 export interface ViewerPage {
   label: string;
+  /** The view's alt text, for the picture; absent: its title. */
+  alt?: string;
   /** The exported SVG, as text. */
   svg: string;
 }
@@ -136,7 +138,7 @@ export function buildViewerHtml(title: string, pages: ViewerPage[], dark: boolea
     .map((page) => {
       const { width, height } = svgSize(page.svg);
       const uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(page.svg)}`;
-      return `<img alt="${escapeHtml(`${title}: ${page.label}`)}" width="${width}" height="${height}" src="${uri}" hidden>`;
+      return `<img alt="${escapeHtml(page.alt ? `${title}: ${page.label}. ${page.alt}` : `${title}: ${page.label}`)}" width="${width}" height="${height}" src="${uri}" hidden>`;
     })
     .join("");
   return (

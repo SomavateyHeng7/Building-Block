@@ -11,6 +11,50 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-21",
+    title: "Save as Visio",
+    changes: [
+      "Export any diagram as a Visio drawing (.vsdx): every tab and internal design is a page, shapes keep their look, and connectors stay glued when you move things in Visio.",
+      "Categories, details and your own fields go across as Shape Data, with layers and locks.",
+      "Visio drawings made by Building Block open again with their shapes, categories, protocols and descriptions intact.",
+    ],
+  },
+  {
+    date: "2026-12-21",
+    title: "Terms of use, and kinder error pages",
+    changes: [
+      "Read the terms of use, linked at the bottom of every page: your diagrams are yours, and stay on your device.",
+      "If something goes wrong, copy the error details (never your diagram) and send them to us in one click.",
+      "If Building Block is updated while you have it open, it says so and offers to reload, instead of failing to export.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Command palette, architecture rules, linked views and more imports",
+    changes: [
+      "Press Ctrl+K (⌘K on a Mac) to run any command, or jump to a tab or component, by typing a few letters.",
+      "Set your team's architecture rules, such as which tiers mustn't connect or which protocols are allowed, and Check shows where they're broken.",
+      "Show one component on several tabs: rename it or change its details in one place and every view follows.",
+      "Present flow by flow: each connection lights up in turn, in the order the flow goes.",
+      "Thorough layout arranges a busy diagram in one go, across containers, with fewer crossing lines.",
+      "Import Terraform, Mermaid flowcharts and CSV component or connection lists: they're drawn and laid out for you.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Organise big diagrams: locks, layers, rulers, fields and Visio import",
+    changes: [
+      "Lock a shape so it can't be moved, resized or deleted by accident.",
+      "Put shapes on layers, then hide or lock a whole layer at once.",
+      "Show a dotted or lined grid, snap to it, and drag guides out of the rulers to line boxes up.",
+      "Tidy just the boxes you've selected, or the whole tab, from the right-click menu.",
+      "Add your own fields, such as Cost or Version, and fill them for every component from a spreadsheet.",
+      "Write alt text for shapes and tabs, or let the app draft it; it goes into your exports.",
+      "Import Visio drawings (.vsdx): pages, containers, connectors, Shape Data and layers come in as tabs.",
+      "Shapes tapped in the palette go to a free spot instead of on top of each other.",
+    ],
+  },
+  {
     date: "2026-12-16",
     title: "Drawing tools: line ends, free lines, basic shapes and more",
     changes: [

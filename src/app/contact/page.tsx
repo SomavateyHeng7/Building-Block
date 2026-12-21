@@ -234,6 +234,7 @@ function EmailSection() {
 const HELP = [
   { title: "Lost work or can't open a file?", body: "Check your Downloads folder for the .json file, then use Open a diagram file on the start page.", href: "/diagrams", link: "Start page" },
   { title: "What happens to my data?", body: "Your diagrams never leave your device. The privacy notice explains the rest.", href: "/privacy", link: "Privacy notice" },
+  { title: "What are the terms for using it?", body: "Your diagrams are yours, and the app is provided as is. The terms of use say it in full.", href: "/terms", link: "Terms of use" },
 ];
 
 export default async function ContactPage({ searchParams }: { searchParams: SearchParams }) {

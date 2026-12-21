@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Background,
+  BackgroundVariant,
   MiniMap,
   ConnectionMode,
   ReactFlow,
@@ -38,7 +39,10 @@ import {
   hasAncestorIn,
   nudgeNodes,
 } from "@/lib/diagram/layout/layout";
-import { alignmentLines, boxOf, nearestGaps, snapResize, snapToBoxes, unionBox, type Box } from "@/lib/diagram/layout/guides";
+import { alignmentLines, boxOf, nearestGaps, snapResize, snapToBoxes, snapToGrid, snapToGuides, unionBox, type Box } from "@/lib/diagram/layout/guides";
+import { hiddenIds, lockedIds } from "@/lib/diagram/features/layers";
+import { loadCanvasPrefs, useCanvasPrefs } from "../shared/canvasPrefs";
+import Rulers from "./Rulers";
 import { changeMarksForView } from "@/lib/diagram/features/compare";
 import ContainerNode from "./nodes/ContainerNode";
 import BlockNode from "./nodes/BlockNode";
@@ -63,10 +67,10 @@ import { useRenderEverything } from "../shared/exportRendering";
 import { Icon } from "../shared/Icon";
 import { PALETTE_DATA_FORMAT, type PaletteDragPayload } from "../Sidebar";
 import { useReadOnly } from "../shared/viewMode";
-import { usePresentation } from "../shared/presentation";
+import { flowSteps, usePresentation } from "../shared/presentation";
 import { useShiftHeld, useTrackShift } from "../shared/shiftKey";
 import { NEW_LINE_SIZE } from "@/lib/diagram/freeLine";
-import type { BlockColorKey, ConnectionSide, ContainerNodeData, DiagramNode, Position } from "@/lib/diagram/types";
+import type { BlockColorKey, CanvasGuides, ConnectionSide, ContainerNodeData, DiagramNode, Position } from "@/lib/diagram/types";
 
 function subscribeWide(callback: () => void) {
   const query = window.matchMedia("(min-width: 768px)");
@@ -91,7 +95,16 @@ const SNAP_DISTANCE = 6;
  * moved boxes (together) to the nearest edge or middle of another box unless Alt is held, and reports the
  * guides, gaps and position to show. Changes positions in place; children of a moved container are left alone.
  */
-function snapDrag(changes: NodePositionChange[], nodes: DiagramNode[], zoom: number, free: boolean) {
+interface DragSnapping {
+  /** The view's ruler guides. */
+  guides?: CanvasGuides;
+  /** Grid spacing to snap to, when snapping to the grid is on. */
+  grid?: number;
+  /** Shapes not shown, which nothing snaps to. */
+  hidden?: ReadonlySet<string>;
+}
+
+export function snapDrag(changes: NodePositionChange[], nodes: DiagramNode[], zoom: number, free: boolean, snapping: DragSnapping = {}) {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const moving = new Set(changes.map((change) => change.id));
   const parentOffset = (node: DiagramNode) => {
@@ -113,17 +126,29 @@ function snapDrag(changes: NodePositionChange[], nodes: DiagramNode[], zoom: num
   const moved = unionBox(boxes);
   if (!moved) return null;
   const others = nodes
-    .filter((node) => !moving.has(node.id) && !hasAncestorIn(node, nodes, moving))
+    .filter((node) => !moving.has(node.id) && !hasAncestorIn(node, nodes, moving) && !snapping.hidden?.has(node.id))
     .map((node) => boxOf(absolutePosition(node, nodes), node.size));
   const snap = free ? { dx: 0, dy: 0, lines: alignmentLines(moved, others) } : snapToBoxes(moved, others, SNAP_DISTANCE / zoom);
-  const dx = Math.round(snap.dx);
-  const dy = Math.round(snap.dy);
+  let dx = Math.round(snap.dx);
+  let dy = Math.round(snap.dy);
+  if (!free) {
+    // A ruler guide that's nearer wins over another box (as in Visio, guides are what you put there to line up to);
+    // where neither is close, the grid (when on) takes the top-left corner.
+    const guide = snapToGuides(moved, snapping.guides ?? {}, SNAP_DISTANCE / zoom);
+    if (guide.dx !== null && (!dx || Math.abs(guide.dx) < Math.abs(dx))) dx = Math.round(guide.dx);
+    if (guide.dy !== null && (!dy || Math.abs(guide.dy) < Math.abs(dy))) dy = Math.round(guide.dy);
+    if (snapping.grid) {
+      const grid = snapToGrid(moved, snapping.grid);
+      if (!dx && guide.dx === null) dx = Math.round(grid.dx);
+      if (!dy && guide.dy === null) dy = Math.round(grid.dy);
+    }
+  }
   if (dx || dy) {
     for (const change of leading) change.position = { x: change.position!.x + dx, y: change.position!.y + dy };
   }
   const box = { ...moved, x: moved.x + dx, y: moved.y + dy };
   return {
-    lines: snap.lines,
+    lines: dx === Math.round(snap.dx) && dy === Math.round(snap.dy) ? snap.lines : alignmentLines(box, others),
     gaps: nearestGaps(box, others),
     readout: { box, text: `x ${box.x} · y ${box.y}` },
   };
@@ -295,6 +320,9 @@ function InitialView() {
 
 export default function Canvas() {
   useTrackShift();
+  useEffect(loadCanvasPrefs, []);
+  const grid = useCanvasPrefs((state) => state.grid);
+  const gridSize = useCanvasPrefs((state) => state.gridSize);
   const shiftDown = useShiftHeld((state) => state.held);
   const diagram = useDiagramStore((state) => state.diagram);
   const presenting = usePresentation((state) => state.presenting);
@@ -377,12 +405,14 @@ export default function Canvas() {
   // While two tabs are compared on the canvas, what changed is outlined in its change's colour.
   const marks = useMemo(() => changeMarksForView(diagram, comparePair, section), [diagram, comparePair, section]);
 
+  const layers = diagram.layers;
+  const hidden = useMemo(() => hiddenIds(section.nodes, layers), [section.nodes, layers]);
   const flowNodes = useMemo(
-    () => toFlowNodes(section.nodes, new Set(selectedNodeIds), marks),
-    [section.nodes, selectedNodeIds, marks],
+    () => toFlowNodes(section.nodes, new Set(selectedNodeIds), marks, layers),
+    [section.nodes, selectedNodeIds, marks, layers],
   );
 
-  const flowEdges = useMemo(
+  const plainEdges = useMemo(
     () =>
       toFlowEdges(
         section.edges ?? [],
@@ -391,9 +421,40 @@ export default function Canvas() {
         marks,
         diagram.numberConnections === true,
         new Map(section.nodes.map((node) => [node.id, node.data.label])),
+        hidden,
       ),
-    [section.edges, section.nodes, selectedEdgeKey, colorMode, marks, diagram.numberConnections],
+    [section.edges, section.nodes, selectedEdgeKey, colorMode, marks, diagram.numberConnections, hidden],
   );
+
+  // Presenting flow by flow: the connection on show stands out with its two ends, the ones still to come fade, and
+  // so do components the flow hasn't reached yet.
+  const flowStep = usePresentation((state) => (state.presenting && state.flow ? state.step : 0));
+  const steps = useMemo(() => (flowStep ? flowSteps(diagram) : []), [flowStep, diagram]);
+  const flowEdges = useMemo(() => {
+    if (!flowStep || !steps.length) return plainEdges;
+    const at = new Map(steps.map((edge, index) => [edge.id, index + 1]));
+    return plainEdges.map((edge) => {
+      const index = at.get(edge.id) ?? Infinity;
+      if (index < flowStep) return edge;
+      const now = index === flowStep;
+      return {
+        ...edge,
+        className: now ? "bb-flow-now" : "bb-flow-later",
+        data: { ...edge.data!, flow: now ? ("now" as const) : ("later" as const) },
+        ...(now ? { style: { ...edge.style, stroke: "#2563eb", strokeWidth: Math.max(3, Number(edge.style?.strokeWidth ?? 0) + 1.5) } } : {}),
+      };
+    });
+  }, [plainEdges, steps, flowStep]);
+  const shownNodes = useMemo(() => {
+    if (!flowStep || !steps.length) return flowNodes;
+    const current = steps[flowStep - 1];
+    const reached = new Set(steps.slice(0, flowStep).flatMap((edge) => [edge.source, edge.target]));
+    return flowNodes.map((node) => {
+      if (node.type === "container") return node;
+      const flow = current && (node.id === current.source || node.id === current.target) ? "bb-flow-now" : reached.has(node.id) ? "" : "bb-flow-later";
+      return flow ? { ...node, className: [node.className, flow].filter(Boolean).join(" ") } : node;
+    });
+  }, [flowNodes, steps, flowStep]);
 
   // Zoom to something found by search or picked in Compare. Going to another view remounts the canvas, so
   // this waits until those nodes are measured, and a frame more for the canvas's own fit-to-everything.
@@ -522,6 +583,8 @@ export default function Canvas() {
 
   // Where the dragged boxes started (for Shift's straight moves), and the view before a Ctrl/⌘+drag that copies.
   const dragStart = useRef<Map<string, Position>>(new Map());
+  // Where the last move of a drag put each box, after snapping (see `handleNodesChange`).
+  const lastDragged = useRef<Map<string, Position>>(new Map());
   const copyDrag = useRef<DiagramNode[] | null>(null);
 
   const handleNodesChange = useCallback(
@@ -545,13 +608,26 @@ export default function Canvas() {
       const dragged = changes.filter(
         (change): change is NodePositionChange => change.type === "position" && !!change.dragging && !!change.position,
       );
+      // Letting go, React Flow reports its own position for each dragged box, which leaves out the snapping and
+      // Shift's straight line: each box stays where the last move put it instead.
+      for (const change of changes) {
+        if (change.type !== "position" || change.dragging || !change.position) continue;
+        const last = lastDragged.current.get(change.id);
+        if (last) change.position = last;
+      }
       if (dragged.length) {
         // Shift keeps the move straight, across or up and down, whichever it has gone further (as in Visio).
         const lock = shiftHeld.current ? straightAxis(dragged, dragStart.current) : null;
         if (lock) lockAxis(dragged, dragStart.current, lock);
-        const guides = snapDrag(dragged, section.nodes, getZoom(), altHeld.current);
+        const prefs = useCanvasPrefs.getState();
+        const guides = snapDrag(dragged, section.nodes, getZoom(), altHeld.current, {
+          guides: section.guides,
+          grid: prefs.snapToGrid ? prefs.gridSize : undefined,
+          hidden,
+        });
         if (lock) lockAxis(dragged, dragStart.current, lock);
         if (guides) showGuides(guides);
+        for (const change of dragged) lastDragged.current.set(change.id, change.position!);
       }
       // While resizing, sizes go to whole pixels, snap to other boxes (Alt to resize freely) and are measured.
       const resizing = changes.filter(
@@ -591,7 +667,7 @@ export default function Canvas() {
       );
       setActiveSectionNodes([...parents].reduce((nodes, id) => growContainerToFit(nodes, id), updated), options);
     },
-    [flowNodes, section.nodes, selectedNodeIds, setActiveSectionNodes, setSelection, getZoom, showGuides, clearGuides, setResizing],
+    [flowNodes, section.nodes, section.guides, hidden, selectedNodeIds, setActiveSectionNodes, setSelection, getZoom, showGuides, clearGuides, setResizing],
   );
 
   // Dropping decides which container each dragged component is in: into one, out of one, or across.
@@ -600,6 +676,7 @@ export default function Canvas() {
   const handleNodeDragStart: OnNodeDrag = useCallback(
     (event, node, dragged) => {
       dragStart.current = new Map(dragged.map((moved) => [moved.id, { ...moved.position }]));
+      lastDragged.current = new Map();
       // Ctrl+drag (⌘ on a Mac) leaves a copy where it's dropped, as in Visio; the boxes as they were are kept.
       const copying = !readOnly && (event.ctrlKey || event.metaKey);
       copyDrag.current = copying ? section.nodes : null;
@@ -635,6 +712,7 @@ export default function Canvas() {
       const start = dragStart.current;
       copyDrag.current = null;
       dragStart.current = new Map();
+      lastDragged.current = new Map();
       document.body.classList.remove("bb-drag-copy");
       const key = historyKey("move", dragged.map((moved) => moved.id));
       if (before) {
@@ -696,6 +774,13 @@ export default function Canvas() {
               y: Math.round(Math.max(insets.top, point.y - target.abs.y - size.height / 2)),
             }
           : { x: Math.round(point.x - size.width / 2), y: Math.round(point.y - size.height / 2) };
+      // With snapping to the grid on, what's dropped lands on it too (Alt drops it where it is).
+      const prefs = useCanvasPrefs.getState();
+      if (prefs.snapToGrid && !event.altKey) {
+        const grid = snapToGrid(position, prefs.gridSize);
+        position.x = Math.round(position.x + grid.dx);
+        position.y = Math.round(position.y + grid.dy);
+      }
 
       if (payload.kind === "container") {
         addContainer(position, target?.node.id ?? null);
@@ -726,7 +811,7 @@ export default function Canvas() {
     <ReactFlow
       key={section.id}
       className={[resizingBox ? "bb-resizing" : "", shown.id === section.id ? (shown.transition ?? "") : ""].join(" ").trim() || undefined}
-      nodes={flowNodes}
+      nodes={shownNodes}
       edges={flowEdges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
@@ -752,6 +837,16 @@ export default function Canvas() {
           if (id && !section.parent && section.nodes.some((candidate) => candidate.id === id && candidate.type === "block")) openDetail(id);
           return;
         }
+        // React Flow quietly skips locked boxes on Delete; this deletes the rest and says why the locked ones stayed.
+        if ((event.key === "Delete" || event.key === "Backspace") && !readOnly && !(event.target as HTMLElement).closest?.("input, textarea, [contenteditable]")) {
+          const locked = lockedIds(section.nodes, layers);
+          if (selectedNodeIds.some((id) => locked.has(id))) {
+            event.stopPropagation();
+            event.preventDefault();
+            requestDelete(selectedNodeIds, selectedEdgeIdsOf(useDiagramStore.getState()));
+            return;
+          }
+        }
         const direction = ARROWS[event.key];
         if (!direction || event.altKey || event.metaKey || event.ctrlKey) return;
         if (!(event.target as HTMLElement).closest?.(".react-flow__node")) return;
@@ -760,7 +855,10 @@ export default function Canvas() {
         event.preventDefault();
         if (readOnly || !selectedNodeIds.length) return;
         const step = event.shiftKey ? 10 : 1;
-        setActiveSectionNodes(nudgeNodes(section.nodes, selectedNodeIds, direction[0] * step, direction[1] * step), {
+        const locked = lockedIds(section.nodes, layers);
+        const movable = selectedNodeIds.filter((id) => !locked.has(id));
+        if (!movable.length) return;
+        setActiveSectionNodes(nudgeNodes(section.nodes, movable, direction[0] * step, direction[1] * step), {
           coalesceKey: `nudge:${selectedNodeIds.join(",")}`,
         });
       }}
@@ -851,7 +949,10 @@ export default function Canvas() {
       onlyRenderVisibleElements={!renderEverything}
     >
       <InitialView />
-      <Background gap={16} />
+      {grid !== "off" && (
+        <Background gap={gridSize} variant={grid === "lines" ? BackgroundVariant.Lines : BackgroundVariant.Dots} lineWidth={grid === "lines" ? 0.5 : undefined} />
+      )}
+      {!presenting && <Rulers guides={section.guides} />}
       <PixelGuides />
       {!presenting && <ZoomBar />}
       <ZoomKeys />

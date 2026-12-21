@@ -6,6 +6,7 @@ import { useDialogFocus } from "../shared/useDialogFocus";
 const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl/⌘ + S", action: "Save to the open file (asks where the first time)" },
   { keys: "Ctrl/⌘ + Shift + S", action: "Save as a new file" },
+  { keys: "Ctrl/⌘ + K", action: "Command palette: type to run any command, or to go to a tab or component" },
   { keys: "Ctrl/⌘ + F", action: "Find a component, container, connection or sequence step on any tab" },
   { keys: "Ctrl + H", action: "Find and replace words on every tab (or just this one), as one undo step" },
   { keys: "B", action: "Add a component (inside the selected container)" },
@@ -38,7 +39,7 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl/⌘ + plus / minus", action: "Zoom in or out (the zoom bar at the bottom left shows the zoom and lists set levels)" },
   { keys: "Ctrl/⌘ + 0", action: "Zoom to the actual size (100%)" },
   { keys: "Shift + 1 / Shift + 2", action: "Fit everything on screen, or fit the selection" },
-  { keys: "F5", action: "Present: full screen, a tab at a time (arrow keys or Space to move on, Esc to stop)" },
+  { keys: "F5", action: "Present: full screen, a tab at a time (arrow keys or Space to move on, F for flow by flow, Esc to stop)" },
   { keys: "Alt + hover", action: "With one box selected, point at another to measure the distance between them in px" },
   { keys: "Delete / Backspace", action: "Delete the selection, including a selected connection (asks before deleting a container's components)" },
   { keys: "Ctrl/⌘ + G", action: "Group the selected components in a new container" },

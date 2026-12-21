@@ -207,6 +207,13 @@ export default function PricingPage() {
           </Link>
           .
         </p>
+        <p className="text-xs text-zinc-500">
+          Every plan is subject to the{" "}
+          <Link href="/terms" className="underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">
+            terms of use
+          </Link>
+          ; paid plans also to the agreement you make with {COMPANY}.
+        </p>
       </main>
       <Footer />
     </div>

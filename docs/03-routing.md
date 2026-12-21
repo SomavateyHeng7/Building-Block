@@ -131,7 +131,21 @@ Configuration is in [Operations](16-operations.md#maintenance-mode-runbook).
 | --- | --- | --- |
 | `src/app/error.tsx` | A crash in any page except the editor | Try again (`retry()`), go to the start page. Reassures that saved files are unaffected. |
 | `src/app/editor/error.tsx` | A crash inside the editor | **Download the diagram as JSON** (the store lives outside React, so the diagram survives the crash), **Undo last change and try again**, Try again, Start page. |
+| `src/app/global-error.tsx` | A crash in the root layout itself (theme, consent gate, toasts) | Its own `<html>`/`<body>`; **Download the diagram as JSON** when one is in memory, Try again, Start page (a full page load). |
 | `src/app/not-found.tsx` | Unknown URLs | Links to the start page and home. |
+
+All three crash pages end with `ErrorDetails` (`src/components/app/ErrorDetails.tsx`): **Copy error details** and, when
+`NEXT_PUBLIC_CONTACT_EMAIL` is set, **Email them to us**. The report (`errorDetails` in `src/lib/site/errorReport.ts`)
+holds the error, its digest, the page's path without the query string, the time, the browser and five stack frames,
+never diagram content. It's the only way a crash reaches us: the app has no error tracking (privacy first).
+
+**A tab older than the release.** A tab opened before a deploy loads export (`html-to-image`, `jspdf`) and thorough
+layout (`elkjs`) the first time they're used, and the server may no longer have that release's files. `staleApp()`
+recognises the failed load in every browser's wording; export and thorough layout then show *Building Block has been
+updated* with a **Reload** button (`reportIfStaleApp`, `src/lib/editor/staleApp.ts`) instead of a generic failure, and
+a crash page says reloading usually fixes it. A failed ELK load isn't cached, so a retry fetches it again. On Vercel,
+turning on **Skew Protection** (project settings) keeps the old release's files served for open tabs, which avoids
+the problem rather than explaining it.
 
 **Why the editor has its own boundary:** a crash there could otherwise lose unsaved work. Because Zustand state is
 module-level, the error component can still read the diagram and offer it as a download, and offer undoing the

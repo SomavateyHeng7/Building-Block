@@ -12,6 +12,8 @@
 | `MAINTENANCE_UNTIL` | Per request | Optional ISO time, e.g. `2026-10-08T18:00Z`. Shown in the visitor's time zone; sets `Retry-After` |
 | `MAINTENANCE_MESSAGE` | Per request | Optional text replacing the default explanation |
 | `MAINTENANCE_BYPASS_TOKEN` | Per request | Optional secret; `?preview=<token>` lets that browser use the real site for 12 hours |
+| `HSTS_MAX_AGE` | Per request | Seconds for `Strict-Transport-Security` on HTTPS pages; unset sends none. Ramp up from 300 ([security](14-security.md#hsts-strict-transport-security)) |
+| `HSTS_INCLUDE_SUBDOMAINS` | Per request | `on` adds `includeSubDomains`; only when every subdomain serves HTTPS |
 
 `NEXT_PUBLIC_*` values are compiled into the JavaScript, so **changing them needs a rebuild and redeploy**. The
 maintenance variables are read by the proxy on each request, so they can be changed at the host and take effect

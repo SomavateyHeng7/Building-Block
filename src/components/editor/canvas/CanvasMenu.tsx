@@ -1,5 +1,6 @@
 "use client";
 
+import { layOutThoroughly } from "../shared/thoroughLayout";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { getActiveSection, hasClipboard, hasCopiedStyle, useDiagramStore } from "@/lib/diagram/store";
@@ -97,6 +98,17 @@ export default function CanvasMenu({ view }: { view: string }) {
             Add legend box here
           </MenuItem>
         </div>
+        <div className={MENU_GROUP} role="group" aria-label="Tidy">
+          <MenuItem disabled={!section.nodes.length} onSelect={() => run(() => store.tidyDiagram("LR"))}>
+            Tidy left to right
+          </MenuItem>
+          <MenuItem disabled={!section.nodes.length} onSelect={() => run(() => store.tidyDiagram("TB"))}>
+            Tidy top to bottom
+          </MenuItem>
+          <MenuItem disabled={!section.nodes.length} onSelect={() => run(() => void layOutThoroughly("LR"))}>
+            Thorough layout
+          </MenuItem>
+        </div>
         <div className={MENU_GROUP}>
           <MenuItem keys={`${mod}A`} disabled={!section.nodes.length} onSelect={() => run(store.selectAll)}>
             Select all
@@ -118,6 +130,9 @@ export default function CanvasMenu({ view }: { view: string }) {
   const container = single?.type === "container" ? single : undefined;
   const containerHasContents = !!container && section.nodes.some((node) => node.parentId === container.id);
   const count = selected.length;
+  const allLocked = selected.every((node) => node.locked);
+  const tidy = (direction: "LR" | "TB") => () =>
+    !store.tidySelection(direction) && toast.info("Select boxes in the same container (or all outside containers) to tidy them");
 
   return (
     <ContextMenu x={x} y={y} label={count > 1 ? `${count} items` : (single?.data.label || "Item")} onClose={(byKeyboard) => (byKeyboard ? run(() => {}) : closeCanvasMenu())}>
@@ -179,6 +194,12 @@ export default function CanvasMenu({ view }: { view: string }) {
         <MenuItem keys={`${mod}${shift}[`} onSelect={() => run(() => store.restackSelection("back"))}>
           Send to back
         </MenuItem>
+      </div>
+
+      <div className={MENU_GROUP} role="group" aria-label="Protection">
+        <MenuItem onSelect={() => run(() => store.setLocked(ids, !allLocked))}>{allLocked ? "Unlock" : "Lock"}</MenuItem>
+        {count > 1 && <MenuItem onSelect={() => run(tidy("LR"))}>Tidy selection left to right</MenuItem>}
+        {count > 1 && <MenuItem onSelect={() => run(tidy("TB"))}>Tidy selection top to bottom</MenuItem>}
       </div>
 
       {hasComponents && (

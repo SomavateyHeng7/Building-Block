@@ -1,5 +1,6 @@
 "use client";
 
+import { linkedPlaces } from "@/lib/diagram/features/linkedViews";
 import { useShiftHeld } from "../../shared/shiftKey";
 import { memo, useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -111,6 +112,7 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
       {data.notes && <NotesMarker id={id} notes={data.notes} />}
       <CommentMarker id={id} />
       {data.detail?.nodes.length ? <DetailBadge id={id} count={data.detail.nodes.length} /> : null}
+      {data.ref && <LinkedBadge linkRef={data.ref} />}
       {editing ? (
         // A name can take several lines (Shift+Enter), as Visio's shape text can; Enter finishes.
         <textarea
@@ -286,6 +288,27 @@ export function ComponentIcon({ path, label, className = "h-4 w-4 shrink-0" }: {
       {label && <title>{label}</title>}
       <path d={path} />
     </svg>
+  );
+}
+
+/**
+ * Corner mark on a component shown in more than one view (one component, many views), with how many. Its details
+ * panel lists them. Editing only: pictures leave it out.
+ */
+function LinkedBadge({ linkRef }: { linkRef: string }) {
+  const views = useDiagramStore((state) => linkedPlaces(state.diagram).get(linkRef)?.length ?? 0);
+  if (views < 2) return null;
+  return (
+    <span
+      title={`Shown in ${views} views: its name and details are the same in all of them`}
+      className="bb-linked-badge pointer-events-auto absolute -bottom-2 -left-2 flex h-4 min-h-0 items-center gap-0.5 rounded-full border border-white bg-violet-600 px-1.5 text-[9px] font-bold leading-none text-white shadow-sm dark:border-zinc-900"
+    >
+      <svg aria-hidden viewBox="0 0 24 24" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+        <path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />
+      </svg>
+      {views}
+      <span className="sr-only"> views show this component</span>
+    </span>
   );
 }
 

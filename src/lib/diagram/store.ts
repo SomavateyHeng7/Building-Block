@@ -1,4 +1,7 @@
 import { replaceInDiagram, type ReplaceOptions } from "./features/replace";
+import { boxOf, freeSpot } from "./layout/guides";
+import { dropLonelyRefs, syncLinkedComponents, unlinkedCopy } from "./features/linkedViews";
+import { MAX_RULES } from "./features/rules";
 import { paintEdge, paintNode, styleOfEdge, styleOfNode, type CopiedStyle } from "./features/formatPainter";
 import { create } from "zustand";
 import { createBlankDiagram, createBlankSection, createId, isSequenceSection } from "./factory";
@@ -31,15 +34,21 @@ import {
   type StackOp,
 } from "./layout/layout";
 import { tidyLayout, type TidyDirection } from "./layout/autoLayout";
+import { mergeImportExtras } from "./import/mergeImport";
 import { withAutoSides } from "./layout/autoSides";
 import { numberInFlowOrder } from "./layout/flowOrder";
 import { MAX_CUSTOM_ICONS, type CustomIconKey } from "./features/customIcons";
+import { MAX_LAYERS, MAX_LAYER_NAME, isLocked, lockedIds, hiddenIds } from "./features/layers";
+import { MAX_FIELDS, MAX_FIELD_VALUE, fieldNameTaken, fillFromCsv, tidyFieldName, type CsvFillResult } from "./features/fields";
 import type {
+  ArchitectureRule,
   BlockColorKey,
   BlockNodeData,
   BlockShape,
   BlockTextStyle,
+  CanvasGuides,
   FreeLine,
+  Layer,
   ShapeRotation,
   Branding,
   ComponentDetail,
@@ -101,7 +110,7 @@ function mapActiveSectionFull(diagram: Diagram, fn: (section: DiagramSection) =>
   const changed = fn(view);
   const nodes = changed.nodes.map(withoutDetail);
   const detail: ComponentDetail | undefined = nodes.length
-    ? { nodes, ...(changed.edges?.length ? { edges: changed.edges } : {}) }
+    ? { nodes, ...(changed.edges?.length ? { edges: changed.edges } : {}), ...(changed.guides ? { guides: changed.guides } : {}) }
     : undefined;
   const sections = diagram.sections.map((section) =>
     section.id === owner.id
@@ -198,7 +207,7 @@ let lastCommit: { key: string | null; at: number; press: number } = { key: null,
 function commit(state: DiagramState, changed: Diagram, coalesceKey?: string) {
   // Sequence participants that stand for a component follow its name and colour, and connections with automatic
   // sides face their components wherever they moved, whatever the edit was.
-  const diagram = withAutoSides(syncLinkedParticipants(changed));
+  const diagram = withAutoSides(syncLinkedParticipants(syncLinkedComponents(state.diagram, changed)));
   const now = Date.now();
   const pressed = pointer.down || now - pointer.releasedAt < RELEASE_MS;
   const coalesce =
@@ -275,6 +284,21 @@ function withoutNodes(nodes: DiagramNode[], removed: ReadonlySet<string>): Diagr
     });
 }
 
+/**
+ * After a layout moved things, puts the locked ones (and what's inside a locked container) back as they were, so a
+ * locked shape stays put whatever tidies the tab.
+ */
+function keepLockedInPlace(before: readonly DiagramNode[], after: DiagramNode[], layers: readonly Layer[] | undefined): DiagramNode[] {
+  const locked = lockedIds(before, layers);
+  if (!locked.size) return after;
+  const old = new Map(before.map((node) => [node.id, node]));
+  return after.map((node) => {
+    const was = old.get(node.id);
+    if (!was) return node;
+    return locked.has(node.id) || hasAncestorIn(was, before, locked) ? was : node;
+  });
+}
+
 interface ClipboardEntry {
   node: DiagramNode;
   /** Canvas position at copy time, used when the original parent isn't available on paste. */
@@ -309,13 +333,14 @@ function materialize(
       : existingParent
         ? { x: node.position.x + offset, y: node.position.y + offset }
         : { x: absolute.x + offset, y: absolute.y + offset };
-    return {
+    // A copy is a new component, not another view of the same one.
+    return unlinkedCopy({
       ...node,
       id: idMap.get(node.id)!,
       parentId,
       position,
       data: node.data.kind === "block" ? { ...node.data, containerId: parentId ?? null } : { ...node.data },
-    };
+    } as DiagramNode);
   });
   return { nodes, idMap };
 }
@@ -549,6 +574,51 @@ interface DiagramState {
   rotateNodes: (ids: string[], turn: 90 | -90) => void;
   /** Lays the tab out again: containers in columns (or rows) following the connections. One undo step. */
   tidyDiagram: (direction: TidyDirection) => void;
+  /**
+   * Puts a layout worked out elsewhere (ELK runs asynchronously) in place, as Tidy does: `from` is the view's nodes
+   * it was worked out from, and nothing changes (false) if the view has changed since.
+   */
+  applyLayout: (laid: { nodes: DiagramNode[]; edges: DiagramEdge[] }, from: DiagramNode[]) => boolean;
+  /**
+   * Lays out just the selected boxes (and what's inside them), from where they are: they must be in the same
+   * container, or all on the canvas. Returns false when they aren't, or fewer than two are selected.
+   */
+  tidySelection: (direction: TidyDirection) => boolean;
+  /** Locks or unlocks shapes (`DiagramNode.locked`). */
+  setLocked: (ids: string[], locked: boolean) => void;
+  /** Adds a layer at the end of the list; returns its id, or null at the most there can be. */
+  addLayer: (name?: string) => string | null;
+  updateLayer: (id: string, patch: { name?: string; hidden?: boolean; locked?: boolean }) => void;
+  /** Takes a layer away; what was on it stays, on no layer. */
+  removeLayer: (id: string) => void;
+  /** Puts shapes on a layer, or on none. */
+  setNodesLayer: (ids: string[], layer: string | undefined) => void;
+  /** The ruler guides of the view on screen. */
+  setGuides: (guides: CanvasGuides, options?: { coalesceKey?: string }) => void;
+  /** Alt text for the tab on screen (`DiagramSection.alt`). */
+  setSectionAlt: (alt: string) => void;
+  /** Adds one of the diagram's own fields; false when the name is empty, taken or there are too many. */
+  addField: (name: string) => boolean;
+  /** Renames a field, on every shape that has a value for it; false when the new name is empty or taken. */
+  renameField: (from: string, to: string) => boolean;
+  /** Takes a field away, with its values on every shape. */
+  removeField: (name: string) => void;
+  /** Sets (or, when blank, clears) a field's value on shapes in the view on screen. */
+  setNodeField: (ids: string[], name: string, value: string) => void;
+  /** Fills details and fields from CSV (`fillFromCsv`), as one undo step. */
+  fillFieldsFromCsv: (text: string) => CsvFillResult;
+  /**
+   * Shows components of the view on screen on another tab too, as linked copies (one component, many views): placed
+   * beside what's there, with the connections between them. Ones the tab already shows are skipped.
+   */
+  showOnTab: (ids: string[], sectionId: string) => { added: number; already: number };
+  /** Makes these copies stand on their own again: they stop following the other views. */
+  unlinkNodes: (ids: string[]) => void;
+  /** Adds an architecture rule; false when there are already `MAX_RULES`. */
+  addRule: (rule: ArchitectureRule) => boolean;
+  /** Replaces a rule (typing in its form joins one undo step per rule). */
+  updateRule: (rule: ArchitectureRule) => void;
+  removeRule: (id: string) => void;
   /** Shows or hides the step numbers on connections. */
   setNumberConnections: (show: boolean) => void;
   /** Numbers the connections 1, 2, 3… in the order the flow reaches them, and shows the numbers. */
@@ -575,12 +645,34 @@ interface DiagramState {
   /** Changes the sequence diagram on the open sequence tab; does nothing on other tabs. */
   updateSequence: (fn: (sequence: SequenceDiagram) => SequenceDiagram, coalesceKey?: string) => void;
   /** Adds imported tabs (and the legend entries they use) after the others, and opens the first. */
-  addImportedSections: (sections: DiagramSection[], legend: LegendEntry[]) => void;
+  /** With `extras`, the import's layers and fields join the diagram's (`mergeImportExtras`). */
+  addImportedSections: (sections: DiagramSection[], legend: LegendEntry[], extras?: { layers?: Layer[]; fields?: string[] }) => void;
   /** Adds categories (e.g. from a preset) whose names the legend doesn't have yet, and returns how many were added. */
   addLegendEntries: (entries: { label: string; color: string }[]) => number;
   renameSection: (id: string, name: string) => void;
   deleteSection: (id: string) => void;
   duplicateSection: (id: string) => void;
+}
+
+/** Puts a laid-out copy of the view on screen in its place (locked shapes stay put), as one undo step. */
+function applyArrangement(state: DiagramState, view: ActiveView, tidied: { nodes: DiagramNode[]; edges: DiagramEdge[] }): Partial<DiagramState> | DiagramState {
+  const nodes = keepLockedInPlace(view.nodes, tidied.nodes, state.diagram.layers);
+  const edges = tidied.edges;
+  const same =
+    nodes.every((node, index) => {
+      const before = view.nodes[index];
+      return (
+        before.position.x === node.position.x &&
+        before.position.y === node.position.y &&
+        before.size.width === node.size.width &&
+        before.size.height === node.size.height
+      );
+    }) && edges.every((edge, index) => JSON.stringify(edge) === JSON.stringify(view.edges?.[index]));
+  if (same) return state;
+  return commit(
+    state,
+    mapActiveSectionFull(state.diagram, (section) => ({ ...section, nodes, ...(section.edges?.length ? { edges } : {}) })),
+  );
 }
 
 export const useDiagramStore = create<DiagramState>((set, get) => ({
@@ -829,8 +921,13 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       };
     }),
 
+  // What a hidden layer hides can't be picked.
   selectAll: () =>
-    set((state) => ({ selectedNodeIds: getActiveSection(state.diagram).nodes.map((node) => node.id) })),
+    set((state) => {
+      const nodes = getActiveSection(state.diagram).nodes;
+      const hidden = hiddenIds(nodes, state.diagram.layers);
+      return { selectedNodeIds: nodes.filter((node) => !hidden.has(node.id)).map((node) => node.id) };
+    }),
 
   copySelection: () => {
     const { diagram, selectedNodeIds } = useDiagramStore.getState();
@@ -961,7 +1058,9 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
     set((state) => {
       const nodes = getActiveSection(state.diagram).nodes;
       const listed = options?.withContents ? withDescendants(nodes, ids).map((node) => node.id) : ids;
-      const removed = new Set(listed.filter((id) => nodes.some((node) => node.id === id)));
+      // Locked shapes aren't deleted (unlock them first); a locked container's contents go only if picked themselves.
+      const locked = lockedIds(nodes, state.diagram.layers);
+      const removed = new Set(listed.filter((id) => !locked.has(id) && nodes.some((node) => node.id === id)));
       if (!removed.size) return state;
       const edgeIds = new Set(options?.edgeIds);
       return {
@@ -1027,7 +1126,9 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         ? state
         : commit(
             state,
-            mapActiveSection(state.diagram, (nodes) => arrangeNodes(nodes, state.selectedNodeIds, op)),
+            mapActiveSection(state.diagram, (nodes) =>
+              keepLockedInPlace(nodes, arrangeNodes(nodes, state.selectedNodeIds, op), state.diagram.layers),
+            ),
           ),
     ),
 
@@ -1051,7 +1152,9 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
     ),
 
   tidyContainer: (id) =>
-    set((state) => commit(state, mapActiveSection(state.diagram, (nodes) => tidyContainer(nodes, id)))),
+    set((state) =>
+      commit(state, mapActiveSection(state.diagram, (nodes) => keepLockedInPlace(nodes, tidyContainer(nodes, id), state.diagram.layers))),
+    ),
 
   addComment: (targetId, text, author) => {
     const body = text.trim();
@@ -1139,7 +1242,8 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         return {
           id: createId("section"),
           name: `${checkpoint.name} — ${source.name}`,
-          nodes: source.nodes.map((node) => ({
+          // An old version's components are a record of then, not more views of today's.
+          nodes: source.nodes.map((node) => unlinkedCopy({
             ...node,
             id: idMap.get(node.id)!,
             parentId: node.parentId ? idMap.get(node.parentId) : undefined,
@@ -1147,7 +1251,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
               node.data.kind === "block"
                 ? { ...node.data, containerId: node.data.containerId ? (idMap.get(node.data.containerId) ?? null) : null }
                 : { ...node.data },
-          })),
+          } as DiagramNode)),
           ...(source.edges?.length ? { edges: copyEdges(source.edges, idMap) } : {}),
         };
       });
@@ -1553,7 +1657,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
   setNodeGeometry: (id, patch) =>
     set((state) => {
       const current = getActiveSection(state.diagram).nodes.find((node) => node.id === id);
-      if (!current) return state;
+      if (!current || isLocked(current, state.diagram.layers)) return state;
       const round = (value: number | undefined, fallback: number, min = -Infinity) =>
         value === undefined || !Number.isFinite(value) ? fallback : Math.max(min, Math.round(value));
       const position = { x: round(patch.x, current.position.x), y: round(patch.y, current.position.y) };
@@ -1703,7 +1807,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         state,
         mapActiveSection(state.diagram, (current) =>
           current.map((node) => {
-            if (!chosen.has(node.id) || node.data.kind !== "block") return node;
+            if (!chosen.has(node.id) || node.data.kind !== "block" || isLocked(node, state.diagram.layers)) return node;
             const { width, height } = node.size;
             const turned = (((node.data.rotation ?? 0) + turn + 360) % 360) as 0 | ShapeRotation;
             const data: BlockNodeData = { ...node.data };
@@ -1741,23 +1845,339 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
     set((state) => {
       const view = getActiveSection(state.diagram);
       if (onSequenceTab(state.diagram) || !view.nodes.length) return state;
-      const { nodes, edges } = tidyLayout(view.nodes, view.edges ?? [], direction);
-      const same =
-        nodes.every((node, index) => {
-          const before = view.nodes[index];
-          return (
-            before.position.x === node.position.x &&
-            before.position.y === node.position.y &&
-            before.size.width === node.size.width &&
-            before.size.height === node.size.height
-          );
-        }) && edges.every((edge, index) => JSON.stringify(edge) === JSON.stringify(view.edges?.[index]));
-      if (same) return state;
+      return applyArrangement(state, view, tidyLayout(view.nodes, view.edges ?? [], direction));
+    }),
+
+  applyLayout: (laid, from) => {
+    const state = get();
+    const view = getActiveSection(state.diagram);
+    // Worked out for what was on screen: if that has changed since (an edit, another tab), it no longer fits.
+    if (onSequenceTab(state.diagram) || view.nodes !== from) return false;
+    set((current) => applyArrangement(current, view, laid));
+    return true;
+  },
+
+  tidySelection: (direction) => {
+    const state = get();
+    const view = getActiveSection(state.diagram);
+    if (onSequenceTab(state.diagram)) return false;
+    const chosen = new Set(state.selectedNodeIds);
+    const leading = view.nodes.filter((node) => chosen.has(node.id) && !hasAncestorIn(node, view.nodes, chosen));
+    if (leading.length < 2) return false;
+    const parent = leading[0].parentId;
+    if (!leading.every((node) => node.parentId === parent)) return false;
+    const leadingIds = new Set(leading.map((node) => node.id));
+    // Laid out as if on a canvas of their own; positions stay relative to their container.
+    const part = withDescendants(view.nodes, [...leadingIds]).map((node) => (leadingIds.has(node.id) ? { ...node, parentId: undefined } : node));
+    const partIds = new Set(part.map((node) => node.id));
+    const partEdges = (view.edges ?? []).filter((edge) => partIds.has(edge.source) && partIds.has(edge.target));
+    const tidied = tidyLayout(part, partEdges, direction);
+    const corner = (nodes: DiagramNode[]) => ({
+      x: Math.min(...nodes.map((node) => node.position.x)),
+      y: Math.min(...nodes.map((node) => node.position.y)),
+    });
+    const from = corner(leading);
+    const to = corner(tidied.nodes.filter((node) => leadingIds.has(node.id)));
+    const placed = new Map(
+      tidied.nodes.map((node) => [
+        node.id,
+        leadingIds.has(node.id)
+          ? { ...node, parentId: parent, position: { x: Math.round(node.position.x + from.x - to.x), y: Math.round(node.position.y + from.y - to.y) } }
+          : node,
+      ]),
+    );
+    if (!parent) for (const node of placed.values()) if (leadingIds.has(node.id)) delete (node as Partial<DiagramNode>).parentId;
+    const edgesById = new Map(tidied.edges.map((edge) => [edge.id, edge]));
+    let nodes = view.nodes.map((node) => placed.get(node.id) ?? node);
+    if (parent) nodes = growContainerToFit(nodes, parent);
+    nodes = keepLockedInPlace(view.nodes, nodes, state.diagram.layers);
+    const edges = (view.edges ?? []).map((edge) => edgesById.get(edge.id) ?? edge);
+    set((current) =>
+      commit(current, mapActiveSectionFull(current.diagram, (section) => ({ ...section, nodes, ...(section.edges?.length ? { edges } : {}) }))),
+    );
+    return true;
+  },
+
+  setLocked: (ids, locked) =>
+    set((state) => {
+      const chosen = new Set(ids);
+      const nodes = getActiveSection(state.diagram).nodes;
+      if (!nodes.some((node) => chosen.has(node.id) && (node.locked === true) !== locked)) return state;
       return commit(
         state,
-        mapActiveSectionFull(state.diagram, (section) => ({ ...section, nodes, ...(section.edges?.length ? { edges } : {}) })),
+        mapActiveSection(state.diagram, (current) =>
+          current.map((node) => {
+            if (!chosen.has(node.id) || (node.locked === true) === locked) return node;
+            if (locked) return { ...node, locked: true };
+            const rest = { ...node };
+            delete rest.locked;
+            return rest;
+          }),
+        ),
       );
     }),
+
+  addLayer: (name) => {
+    const layers = get().diagram.layers ?? [];
+    if (layers.length >= MAX_LAYERS) return null;
+    const id = createId("layer");
+    let label = (name ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_LAYER_NAME);
+    if (!label) {
+      let index = layers.length + 1;
+      while (layers.some((layer) => layer.name === `Layer ${index}`)) index += 1;
+      label = `Layer ${index}`;
+    }
+    set((state) => commit(state, touch({ ...state.diagram, layers: [...(state.diagram.layers ?? []), { id, name: label }] })));
+    return id;
+  },
+
+  updateLayer: (id, patch) =>
+    set((state) => {
+      const layers = state.diagram.layers ?? [];
+      const layer = layers.find((candidate) => candidate.id === id);
+      if (!layer) return state;
+      const next: Layer = { ...layer };
+      if (patch.name !== undefined) next.name = patch.name.replace(/\s+/g, " ").trimStart().slice(0, MAX_LAYER_NAME) || layer.name;
+      for (const flag of ["hidden", "locked"] as const) {
+        if (patch[flag] === true) next[flag] = true;
+        else if (patch[flag] === false) delete next[flag];
+      }
+      if (JSON.stringify(next) === JSON.stringify(layer)) return state;
+      const diagram = touch({ ...state.diagram, layers: layers.map((candidate) => (candidate.id === id ? next : candidate)) });
+      // Shapes hidden by the layer can't stay selected.
+      const hidden = next.hidden ? hiddenIds(getActiveSection(diagram).nodes, diagram.layers) : null;
+      return {
+        ...commit(state, diagram, patch.name !== undefined ? `layer-name:${id}` : undefined),
+        ...(hidden ? { selectedNodeIds: state.selectedNodeIds.filter((selected) => !hidden.has(selected)) } : {}),
+      };
+    }),
+
+  removeLayer: (id) =>
+    set((state) => {
+      const layers = state.diagram.layers ?? [];
+      if (!layers.some((layer) => layer.id === id)) return state;
+      const rest = layers.filter((layer) => layer.id !== id);
+      const sections = mapEveryNode(state.diagram, (node) => {
+        if (node.layer !== id) return node;
+        const kept = { ...node };
+        delete kept.layer;
+        return kept;
+      });
+      const diagram: Diagram = { ...state.diagram, sections };
+      if (rest.length) diagram.layers = rest;
+      else delete diagram.layers;
+      return commit(state, touch(diagram));
+    }),
+
+  setNodesLayer: (ids, layer) =>
+    set((state) => {
+      if (layer && !state.diagram.layers?.some((candidate) => candidate.id === layer)) return state;
+      const chosen = new Set(ids);
+      const nodes = getActiveSection(state.diagram).nodes;
+      if (!nodes.some((node) => chosen.has(node.id) && node.layer !== layer)) return state;
+      const diagram = mapActiveSection(state.diagram, (current) =>
+        current.map((node) => {
+          if (!chosen.has(node.id) || node.layer === layer) return node;
+          if (layer) return { ...node, layer };
+          const kept = { ...node };
+          delete kept.layer;
+          return kept;
+        }),
+      );
+      const hidden = hiddenIds(getActiveSection(diagram).nodes, diagram.layers);
+      return { ...commit(state, diagram), selectedNodeIds: state.selectedNodeIds.filter((selected) => !hidden.has(selected)) };
+    }),
+
+  setGuides: (guides, options) =>
+    set((state) => {
+      const tidy = (values: readonly number[] | undefined) => [...new Set((values ?? []).map((value) => Math.round(value)))].sort((a, b) => a - b);
+      const x = tidy(guides.x);
+      const y = tidy(guides.y);
+      const next: CanvasGuides | undefined = x.length || y.length ? { ...(x.length ? { x } : {}), ...(y.length ? { y } : {}) } : undefined;
+      const view = getActiveSection(state.diagram);
+      if (JSON.stringify(next) === JSON.stringify(view.guides)) return state;
+      return commit(
+        state,
+        mapActiveSectionFull(state.diagram, (section) => {
+          const changed = { ...section };
+          if (next) changed.guides = next;
+          else delete changed.guides;
+          return changed;
+        }),
+        options?.coalesceKey,
+      );
+    }),
+
+  setSectionAlt: (alt) =>
+    set((state) => {
+      const view = getActiveSection(state.diagram);
+      if (view.parent) return state;
+      const value = alt.slice(0, 2000);
+      if ((view.alt ?? "") === value) return state;
+      return commit(
+        state,
+        mapActiveSectionFull(state.diagram, (section) => {
+          const changed = { ...section };
+          if (value.trim()) changed.alt = value;
+          else delete changed.alt;
+          return changed;
+        }),
+        `section-alt:${view.id}`,
+      );
+    }),
+
+  addField: (name) => {
+    const field = tidyFieldName(name);
+    const fields = get().diagram.fields ?? [];
+    if (!field || fields.length >= MAX_FIELDS || fieldNameTaken(field, fields)) return false;
+    set((state) => commit(state, touch({ ...state.diagram, fields: [...(state.diagram.fields ?? []), field] })));
+    return true;
+  },
+
+  renameField: (from, to) => {
+    const field = tidyFieldName(to);
+    const fields = get().diagram.fields ?? [];
+    if (!fields.includes(from)) return false;
+    if (field === from) return true;
+    if (!field || fieldNameTaken(field, fields.filter((name) => name !== from))) return false;
+    set((state) => {
+      const sections = mapEveryNode(state.diagram, (node) => {
+        if (node.data.kind === "text" || !node.data.fields || !(from in node.data.fields)) return node;
+        const values = { ...node.data.fields, [field]: node.data.fields[from] };
+        delete values[from];
+        return { ...node, data: { ...node.data, fields: values } } as DiagramNode;
+      });
+      // A rule asking for the field asks for it under its new name.
+      const rules = state.diagram.rules?.map((rule) =>
+        rule.kind === "require-detail" && rule.detail === `field:${from}` ? { ...rule, detail: `field:${field}` as const } : rule,
+      );
+      return commit(state, touch({ ...state.diagram, sections, fields: (state.diagram.fields ?? []).map((name) => (name === from ? field : name)), ...(rules ? { rules } : {}) }));
+    });
+    return true;
+  },
+
+  removeField: (name) =>
+    set((state) => {
+      const fields = state.diagram.fields ?? [];
+      if (!fields.includes(name)) return state;
+      const sections = mapEveryNode(state.diagram, (node) => {
+        if (node.data.kind === "text" || !node.data.fields || !(name in node.data.fields)) return node;
+        const values = { ...node.data.fields };
+        delete values[name];
+        const data = { ...node.data, fields: Object.keys(values).length ? values : undefined };
+        return { ...node, data } as DiagramNode;
+      });
+      const rest = fields.filter((field) => field !== name);
+      const diagram: Diagram = { ...state.diagram, sections };
+      if (rest.length) diagram.fields = rest;
+      else delete diagram.fields;
+      return commit(state, touch(diagram));
+    }),
+
+  showOnTab: (ids, sectionId) => {
+    const state = get();
+    const view = getActiveSection(state.diagram);
+    const target = state.diagram.sections.find((section) => section.id === sectionId);
+    if (!target || isSequenceSection(target) || (target.id === view.id && !view.parent) || onSequenceTab(state.diagram)) return { added: 0, already: 0 };
+    const chosen = view.nodes.filter((node) => ids.includes(node.id) && node.type === "block");
+    // Each chosen component's ref: the one it has, or a new one shared from now on.
+    const refs = new Map(chosen.map((node) => [node.id, (node.data.kind === "block" && node.data.ref) || createId("ref")]));
+    const shown = new Set(target.nodes.flatMap((node) => (node.data.kind === "block" && node.data.ref ? [node.data.ref] : [])));
+    const placing = chosen.filter((node) => !shown.has(refs.get(node.id)!));
+    if (!placing.length) return { added: 0, already: chosen.length };
+    // Beside what the tab shows: to its right, top-aligned, each at the nearest free spot.
+    const boxes = target.nodes.filter((node) => node.type !== "container").map((node) => boxOf(absolutePosition(node, target.nodes), node.size));
+    const right = boxes.length ? Math.max(...boxes.map((box) => box.x + box.width)) + 80 : 0;
+    const top = boxes.length ? Math.min(...boxes.map((box) => box.y)) : 0;
+    const idMap = new Map<string, string>();
+    const copies: DiagramNode[] = [];
+    let y = top;
+    for (const node of placing) {
+      const at = freeSpot({ x: right, y }, node.size, [...boxes, ...copies.map((copy) => boxOf(copy.position, copy.size))]);
+      const id = createId("block");
+      idMap.set(node.id, id);
+      const data = node.data as BlockNodeData;
+      const copy = { ...node, id, position: { x: Math.round(at.x), y: Math.round(at.y) }, data: { ...data, containerId: null, ref: refs.get(node.id)! } } as DiagramNode;
+      delete copy.parentId;
+      delete copy.locked;
+      delete copy.layer;
+      // The internal design stays with the copy it was drawn in.
+      if (copy.data.kind === "block") delete copy.data.detail;
+      copies.push(copy);
+      y = at.y + node.size.height + 24;
+    }
+    const sourceEdges = copyEdges(view.edges, idMap);
+    const linkedView = (nodes: DiagramNode[]) => nodes.map((node) => (refs.has(node.id) && node.data.kind === "block" && node.data.ref !== refs.get(node.id) ? ({ ...node, data: { ...node.data, ref: refs.get(node.id)! } } as DiagramNode) : node));
+    set((current) => {
+      const linked = mapActiveSection(current.diagram, linkedView);
+      const sections = linked.sections.map((section) =>
+        section.id === sectionId
+          ? { ...section, nodes: [...section.nodes, ...copies], ...(sourceEdges.length ? { edges: [...(section.edges ?? []), ...sourceEdges] } : {}) }
+          : section,
+      );
+      return commit(current, touch({ ...linked, sections }));
+    });
+    return { added: placing.length, already: chosen.length - placing.length };
+  },
+
+  unlinkNodes: (ids) =>
+    set((state) => {
+      const chosen = new Set(ids);
+      const view = getActiveSection(state.diagram);
+      if (!view.nodes.some((node) => chosen.has(node.id) && node.data.kind === "block" && node.data.ref)) return state;
+      const unlinked = mapActiveSection(state.diagram, (nodes) => nodes.map((node) => (chosen.has(node.id) ? unlinkedCopy(node) : node)));
+      return commit(state, touch(dropLonelyRefs(unlinked)));
+    }),
+
+  addRule: (rule) => {
+    const rules = get().diagram.rules ?? [];
+    if (rules.length >= MAX_RULES) return false;
+    set((state) => commit(state, touch({ ...state.diagram, rules: [...rules, rule] })));
+    return true;
+  },
+
+  updateRule: (rule) =>
+    set((state) => {
+      const rules = state.diagram.rules ?? [];
+      if (!rules.some((candidate) => candidate.id === rule.id)) return state;
+      return commit(state, touch({ ...state.diagram, rules: rules.map((candidate) => (candidate.id === rule.id ? rule : candidate)) }), `rule:${rule.id}`);
+    }),
+
+  removeRule: (id) =>
+    set((state) => {
+      const rest = (state.diagram.rules ?? []).filter((rule) => rule.id !== id);
+      if (rest.length === (state.diagram.rules ?? []).length) return state;
+      const diagram: Diagram = { ...state.diagram, rules: rest };
+      if (!rest.length) delete diagram.rules;
+      return commit(state, touch(diagram));
+    }),
+
+  setNodeField: (ids, name, value) =>
+    set((state) => {
+      if (!state.diagram.fields?.includes(name)) return state;
+      const chosen = new Set(ids);
+      const kept = value.slice(0, MAX_FIELD_VALUE);
+      return commit(
+        state,
+        mapActiveSection(state.diagram, (nodes) =>
+          nodes.map((node) => {
+            if (!chosen.has(node.id) || node.data.kind === "text") return node;
+            const values = { ...node.data.fields };
+            if (kept.trim()) values[name] = kept;
+            else delete values[name];
+            const data = { ...node.data, fields: Object.keys(values).length ? values : undefined };
+            return { ...node, data } as DiagramNode;
+          }),
+        ),
+        `field:${[...chosen].sort().join(",")}:${name}`,
+      );
+    }),
+
+  fillFieldsFromCsv: (text) => {
+    const result = fillFromCsv(get().diagram, text);
+    if (result.diagram !== get().diagram) set((state) => commit(state, touch(result.diagram)));
+    return result;
+  },
 
   setNumberConnections: (show) =>
     set((state) =>
@@ -1889,7 +2309,8 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       const copy = {
         id: createId("section"),
         name: `${source.name} copy`,
-        nodes: source.nodes.map((node) => ({
+        // A duplicated tab is a variant (Target from Current): its components change on their own.
+        nodes: source.nodes.map((node) => unlinkedCopy({
           ...node,
           id: idMap.get(node.id)!,
           parentId: node.parentId ? idMap.get(node.parentId) : undefined,
@@ -1897,7 +2318,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
             node.data.kind === "block"
               ? { ...node.data, containerId: node.data.containerId ? (idMap.get(node.data.containerId) ?? null) : null }
               : { ...node.data },
-        })),
+        } as DiagramNode)),
         ...(source.edges?.length ? { edges: copyEdges(source.edges, idMap) } : {}),
         // Ids only need to be unique within a tab, so a sequence is copied as it is.
         ...(source.kind ? { kind: source.kind } : {}),
@@ -1922,15 +2343,19 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       return commit(state, mapActiveSectionFull(state.diagram, (section) => ({ ...section, sequence })), coalesceKey);
     }),
 
-  addImportedSections: (sections, legend) =>
+  addImportedSections: (imported, legend, extras) =>
     set((state) => {
-      if (!sections.length) return state;
+      if (!imported.length) return state;
       const known = new Set(state.diagram.legend.map((entry) => entry.key));
+      const merged = mergeImportExtras(state.diagram, { sections: imported, ...extras });
+      const sections = merged.sections;
       return {
         ...commit(
           state,
           touch({
             ...state.diagram,
+            ...(merged.layers ? { layers: merged.layers } : {}),
+            ...(merged.fields ? { fields: merged.fields } : {}),
             legend: [...state.diagram.legend, ...legend.filter((entry) => !known.has(entry.key))],
             sections: [...state.diagram.sections, ...sections],
             activeSectionId: sections[0].id,
@@ -2066,6 +2491,7 @@ export function getActiveSection(diagram: Diagram): ActiveView {
     name: component.data.label,
     nodes: component.data.detail?.nodes ?? NO_NODES,
     edges: component.data.detail?.edges,
+    ...(component.data.detail?.guides ? { guides: component.data.detail.guides } : {}),
     parent: { section, component },
   };
   detailViews.set(component, view);

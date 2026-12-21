@@ -32,7 +32,7 @@ import { TEMPLATE_CATEGORIES, describeTemplate, templates } from "@/templates";
 import { startFromTemplate } from "@/lib/editor/startTemplate";
 import ImportDialog, { describeImport } from "@/components/editor/dialogs/ImportDialog";
 import TemplatePreview from "@/components/templates/TemplatePreview";
-import { ImportError, diagramFromImport, importDiagramText, isImportable, readImportText, type ImportResult } from "@/lib/diagram/import/importFile";
+import { ImportError, diagramFromImport, importDiagramFile, isImportable, type ImportResult } from "@/lib/diagram/import/importFile";
 
 const noopSubscribe = () => () => {};
 const NO_ITEMS: LegacyItem[] = [];
@@ -233,13 +233,13 @@ export default function StartPage() {
     guard(() =>
       void openDiagram(async () => {
         const file = await dropped;
-        // draw.io and Mermaid files are imported into a new diagram; anything else is opened as a diagram file.
+        // Visio, draw.io, Mermaid, Terraform and CSV files are imported into a new diagram; anything else is opened as a diagram file.
         if (file && isImportable(file.file.name)) {
           try {
-            return startImported(await importDiagramText(await readImportText(file.file), file.file.name));
+            return startImported(await importDiagramFile(file.file));
           } catch (problem) {
             toast.error(`Couldn't import "${file.file.name}"`, {
-              description: problem instanceof ImportError ? problem.message : "Check it's a draw.io file or a Mermaid sequence diagram.",
+              description: problem instanceof ImportError ? problem.message : "Check it's a Visio (.vsdx) or draw.io file, Mermaid, Terraform (.tf) or a CSV list.",
             });
             return null;
           }
@@ -383,7 +383,7 @@ export default function StartPage() {
             </ActionCard>
             <ActionCard
               icon={ICONS.import}
-              title="Import from draw.io or Mermaid"
+              title="Import from Visio, draw.io or Mermaid"
               body="Bring in a .drawio file as architecture tabs, or a Mermaid sequence diagram as a sequence tab. You can drop those here too."
               className="sm:col-span-2 lg:col-span-1"
               onClick={() => guard(() => setImporting(true))}
@@ -564,7 +564,7 @@ export default function StartPage() {
           <div className="pointer-events-none flex w-full max-w-md flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-zinc-400 p-10 text-center dark:border-zinc-600">
             <Icon path={ICONS.folder} className="h-8 w-8 text-zinc-500" />
             <p className="font-semibold text-zinc-900 dark:text-zinc-100">Drop to open your diagram</p>
-            <p className="text-sm text-zinc-500">A .json file saved from Building Block, or a draw.io or Mermaid file to import</p>
+            <p className="text-sm text-zinc-500">A .json file saved from Building Block, or a Visio, draw.io, Mermaid, Terraform or CSV file to import</p>
           </div>
         </div>
       )}

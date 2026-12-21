@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import ErrorDetails from "@/components/app/ErrorDetails";
 
 export default function AppError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => {
@@ -22,7 +23,6 @@ export default function AppError({ error, retry }: { error: Error & { digest?: s
         >
           Try again
         </button>
-       
         <Link
           href="/diagrams"
           className="rounded border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
@@ -30,6 +30,7 @@ export default function AppError({ error, retry }: { error: Error & { digest?: s
           Start page
         </Link>
       </div>
+      <ErrorDetails error={error} digest={error.digest} />
     </div>
   );
 }

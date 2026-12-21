@@ -1,5 +1,10 @@
 "use client";
 
+import { layOutThoroughly, useThoroughLayout } from "../shared/thoroughLayout";
+import { toast } from "@/lib/editor/toast";
+import { AltTextField, FieldsSection, LayerPicker, LinkedViews, LockSwitch, ShowOnTab } from "./ShapeSettings";
+import { CanvasViewSection, FieldsManager, LayersSection, TabAltText } from "./DiagramSettings";
+import { ACTION_BUTTON, DELETE_BUTTON, FIELD, FIELD_LABEL, PANEL, SECTION_TITLE, SwitchRow } from "./panelParts";
 import { useReactFlow } from "@xyflow/react";
 import { safeWebAddress } from "@/lib/diagram/features/webAddress";
 import CommentsSection from "./CommentsSection";
@@ -48,7 +53,7 @@ import { addL1ContextAndShow, focusNodes, goTo } from "../canvas/canvasFocus";
 import { connectionSuggestions, isAsyncProtocol, l1Neighbours, landscapeSummary, protocolChips } from "@/lib/diagram/features/levelTools";
 
 const DETAIL_FIELDS: {
-  key: keyof NodeDetails;
+  key: Exclude<keyof NodeDetails, "fields" | "alt">;
   label: string;
   placeholder: string;
   multiline?: boolean;
@@ -84,34 +89,6 @@ const ARRANGE_GROUPS: { title: string; ops: { op: ArrangeOp; label: string; icon
   },
 ];
 
-/** A labelled on/off switch. */
-function SwitchRow({
-  title,
-  hint,
-  checked,
-  onChange,
-}: {
-  title: string;
-  hint: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 text-sm text-zinc-700 dark:text-zinc-200">
-      <span>
-        {title}
-        <span className="block text-xs text-zinc-500">{hint}</span>
-      </span>
-      <input type="checkbox" role="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} className="peer sr-only" />
-      <span
-        aria-hidden
-        className="relative h-5 w-9 shrink-0 rounded-full bg-zinc-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:bg-zinc-900 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500/40 dark:bg-zinc-700 dark:peer-checked:bg-zinc-100 dark:after:bg-zinc-950"
-      />
-    </label>
-  );
-}
-
-const SECTION_TITLE = "text-xs font-semibold uppercase tracking-wide text-zinc-500";
 
 /** The panel's title line, with room at the end for the panel's own controls (e.g. collapse). */
 function PanelTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
@@ -122,14 +99,6 @@ function PanelTitle({ children, action }: { children: ReactNode; action?: ReactN
     </div>
   );
 }
-const PANEL = "flex flex-col gap-4 border-b border-zinc-200 p-4 dark:border-zinc-800";
-const FIELD_LABEL = "flex flex-col gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300";
-const FIELD =
-  "rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-sm font-normal outline-none transition-colors placeholder:text-zinc-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-700 dark:bg-zinc-900";
-const ACTION_BUTTON =
-  "rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-900";
-const DELETE_BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950";
 
 const HEADER_POSITIONS: { value: HeaderPosition; label: string; icon: string }[] = [
   { value: "top", label: "Top", icon: "M4 4h16v16H4zM4 9h16" },
@@ -316,6 +285,8 @@ function FreeLinePanel({ node, data, line, action }: { node: DiagramNode; data: 
           </div>
         </div>
       </div>
+      <LockSwitch ids={[node.id]} />
+      <LayerPicker ids={[node.id]} />
       <CommentsSection targetId={node.id} />
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => requestDelete([node.id])} className={DELETE_BUTTON}>
@@ -404,6 +375,8 @@ function TextPanel({ node, data, action }: { node: DiagramNode; data: TextNodeDa
         />
       </div>
       <GeometryFields node={node} parent={parent} />
+      <LockSwitch ids={[node.id]} />
+      <LayerPicker ids={[node.id]} />
       <CommentsSection targetId={node.id} />
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => requestDelete([node.id])} className={DELETE_BUTTON}>
@@ -1398,6 +1371,7 @@ function MultiSelectionPanel({ ids, action }: { ids: string[]; action?: ReactNod
   const updateNodesColor = useDiagramStore((state) => state.updateNodesColor);
   const duplicateSelection = useDiagramStore((state) => state.duplicateSelection);
   const groupNodes = useDiagramStore((state) => state.groupNodes);
+  const tidySelection = useDiagramStore((state) => state.tidySelection);
   const nodes = useDiagramStore((state) => getActiveSection(state.diagram).nodes);
   const selected = nodes.filter((node) => ids.includes(node.id));
   const canGroup = selected.some((node) => node.type !== "text");
@@ -1434,6 +1408,26 @@ function MultiSelectionPanel({ ids, action }: { ids: string[]; action?: ReactNod
       {selected.filter((node) => node.type === "block").length > 1 && (
         <ComponentsFields ids={ids} components={selected.filter((node) => node.type === "block")} />
       )}
+      <FieldsSection ids={ids} />
+      <LayerPicker ids={ids} />
+      <LockSwitch ids={ids} />
+      <ShowOnTab ids={ids} />
+      <div className={FIELD_LABEL}>
+        Layout
+        <div className="flex flex-wrap gap-1.5">
+          {(["LR", "TB"] as const).map((direction) => (
+            <button
+              key={direction}
+              type="button"
+              className={ACTION_BUTTON}
+              title="Lay out just these boxes again, following their connections, from where they are (one undo step)"
+              onClick={() => !tidySelection(direction) && toast.info("Select boxes in the same container (or all outside containers) to tidy them")}
+            >
+              Tidy {direction === "LR" ? "left to right" : "top to bottom"}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className={FIELD_LABEL}>
         Grouping
         <div className="flex flex-wrap gap-1.5">
@@ -1496,9 +1490,11 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
   const { fitView } = useReactFlow();
 
   /** Tidies, then shows the whole result: the boxes may have moved off screen. */
+  const fitSoon = () => requestAnimationFrame(() => requestAnimationFrame(() => void fitView({ padding: 0.1, duration: 300 })));
+  const thoroughBusy = useThoroughLayout((state) => state.busy);
   function tidyAndFit(direction: "LR" | "TB") {
     tidyDiagram(direction);
-    requestAnimationFrame(() => requestAnimationFrame(() => void fitView({ padding: 0.1, duration: 300 })));
+    fitSoon();
   }
 
   const section = getActiveSection(diagram);
@@ -1571,9 +1567,18 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
             >
               Tidy top to bottom
             </button>
+            <button
+              type="button"
+              className={ACTION_BUTTON}
+              disabled={!section.nodes.length || thoroughBusy}
+              title="Lay everything out at once, across containers, with as few crossing lines as it can find (one undo step)"
+              onClick={() => void layOutThoroughly("LR", fitSoon)}
+            >
+              {thoroughBusy ? "Laying out…" : "Thorough layout"}
+            </button>
           </div>
           <span className="text-[11px] font-normal text-zinc-400">
-            Tidy moves containers and components into neat columns and re-attaches connections to the sides that face each other. Undo puts everything back.
+            Tidy moves containers and components into neat columns and re-attaches connections to the sides that face each other. Thorough layout weighs every connection at once, for busy diagrams. Undo puts everything back.
           </span>
         </div>
         {hasNested && (
@@ -1586,6 +1591,10 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
             Fit all containers
           </button>
         )}
+        <TabAltText />
+        <CanvasViewSection />
+        <LayersSection />
+        <FieldsManager />
         <div className="flex gap-2.5 rounded-lg bg-zinc-50 p-3 text-xs leading-relaxed text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
           <Icon name="cursor" className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
@@ -1655,6 +1664,7 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
       </label>
 
       <GeometryFields node={node} parent={parentContainer} />
+      <LockSwitch ids={[node.id]} />
 
       {showColor && (
         <div className={FIELD_LABEL}>
@@ -1732,6 +1742,16 @@ export default function PropertiesPanel({ headerAction }: { headerAction?: React
           </label>
         );
       })}
+
+      <FieldsSection ids={[node.id]} />
+      <AltTextField node={node} />
+      <LayerPicker ids={[node.id]} />
+      {node.type === "block" && (
+        <>
+          <LinkedViews node={node} />
+          <ShowOnTab ids={[node.id]} />
+        </>
+      )}
 
       <ConnectionsSection nodeId={node.id} />
 
