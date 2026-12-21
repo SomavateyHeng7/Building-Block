@@ -4,6 +4,7 @@ import { hiddenIds } from "@/lib/diagram/features/layers";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useRegisterCommands } from "./shared/commands";
+import { reportIfStaleApp } from "@/lib/editor/staleApp";
 import { addImportAsTabs } from "./shared/importAsTabs";
 import { useReactFlow } from "@xyflow/react";
 import { useTheme } from "next-themes";
@@ -526,7 +527,7 @@ export default function Toolbar({
       }
     } catch (error) {
       console.error(error);
-      toast.error("Couldn't export", {
+      if (!reportIfStaleApp(error)) toast.error("Couldn't export", {
         description: "Please try again. If it keeps failing, save the diagram with File → Save so your work is safe.",
       });
     } finally {

@@ -11,6 +11,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-21",
+    title: "Terms of use, and kinder error pages",
+    changes: [
+      "Read the terms of use, linked at the bottom of every page: your diagrams are yours, and stay on your device.",
+      "If something goes wrong, copy the error details (never your diagram) and send them to us in one click.",
+      "If Building Block is updated while you have it open, it says so and offers to reload, instead of failing to export.",
+    ],
+  },
+  {
     date: "2026-12-16",
     title: "Command palette, architecture rules, linked views and more imports",
     changes: [

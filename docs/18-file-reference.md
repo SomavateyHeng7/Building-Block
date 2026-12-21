@@ -33,9 +33,11 @@ Every file in the repository and what it is for. Details are in the linked pages
 | `editor/page.tsx` | Renders `EditorApp` |
 | `editor/error.tsx` | Editor crash page: download JSON, undo and retry |
 | `error.tsx` | Crash page for other routes |
+| `global-error.tsx` | Crash page when the root layout fails: own `<html>`, download JSON, retry |
 | `not-found.tsx` | 404 page |
 | `privacy/page.tsx` | Privacy notice and acceptance box |
 | `privacy/WithdrawConsent.tsx` | Shows when consent was given; withdraw button |
+| `terms/page.tsx` | Terms of use; `TERMS_UPDATED` is the date shown |
 | `contact/page.tsx` | Contact page: self-help cards, the address to email; with `?plan=` from Contact sales, a Contact sales page for that plan |
 | `pricing/page.tsx` | Plans page: Free, Contact sales for Pro and Team (to `/contact?plan=`), Notify me for coming-soon plans, Subscribe once a plan is self-serve |
 | `maintenance/page.tsx` | Maintenance page (dynamic) |
@@ -55,6 +57,7 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `app/Analytics.tsx` | Cloudflare Web Analytics beacon, with a token, in production, unless the browser opts out ([operations](16-operations.md#monitoring-visits)) |
 | `app/ToastViewport.tsx` | Renders toasts; per-toast timers that pause ([notifications](12-notifications.md)) |
 | `app/BackLink.tsx` | The "← Home" / "← Start" button at the top of a page |
+| `app/ErrorDetails.tsx` | Under every crash page: Copy error details, and Email them to us when a contact address is set ([routing](03-routing.md#error-boundaries)) |
 | `app/CopyText.tsx` | A Copy button that says "Copied" in place (the contact address, for people without a mail app) |
 | `templates/TemplatePreview.tsx` | SVG preview of a template's first tab |
 | `app/Logo.tsx` | The brand mark (`LogoMark`) |
@@ -184,6 +187,9 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/import/xml.ts` | Small XML reader used by the draw.io import |
 | `editor/zip.ts` | Minimal ZIP writer |
 | `editor/toast.ts` | Toast store and API |
+| `editor/staleApp.ts` | `reportIfStaleApp`: the "Building Block has been updated" toast with Reload, for a tab older than the release |
+| `site/errorReport.ts` | `errorDetails` (the copyable crash report) and `staleApp` (a failed load of a newer release's file) |
+| `site/hsts.ts` | `hstsHeader`: Strict-Transport-Security from `HSTS_MAX_AGE` / `HSTS_INCLUDE_SUBDOMAINS`, off by default |
 | `site/consent.ts` | Privacy-notice acceptance, versioned |
 | `editor/recentTemplates.ts` | The last three template ids started (a small preference); `useRecentTemplates`; `recentFirst` orders the start page cards; `pruneRecentTemplates` forgets ids that are no longer templates |
 | `editor/startTemplate.ts` | `startFromTemplate`: builds and opens a template, records it as recent, and marks the tabs in its `compare` pair |

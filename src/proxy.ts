@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { contentSecurityPolicy, NONCE_HEADER } from "@/lib/site/csp";
+import { hstsHeader } from "@/lib/site/hsts";
 import { BYPASS_COOKIE, BYPASS_PARAM, readMaintenanceConfig, retryAfterSeconds, safeEqual } from "@/lib/site/maintenance";
 
 const MAINTENANCE_PATH = "/maintenance";
@@ -20,10 +21,13 @@ function withCsp(request: NextRequest) {
   const headers = new Headers(request.headers);
   headers.set(NONCE_HEADER, nonce);
   headers.set("Content-Security-Policy", policy);
+  // Only over HTTPS: browsers ignore it on plain HTTP anyway, and local development stays reachable.
+  const hsts = request.nextUrl.protocol === "https:" ? hstsHeader() : null;
   return {
     request: { headers },
     secure: <T extends NextResponse>(response: T) => {
       response.headers.set("Content-Security-Policy", policy);
+      if (hsts) response.headers.set("Strict-Transport-Security", hsts);
       return response;
     },
   };

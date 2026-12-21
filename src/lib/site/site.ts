@@ -19,7 +19,7 @@ export function siteUrl(env: Record<string, string | undefined> = process.env): 
 }
 
 /** Pages people (and search engines) can land on. The editor is left out: it's empty until a file is opened. */
-export const PUBLIC_PAGES = ["/", "/diagrams", "/templates", "/pricing", "/changelog", "/contact", "/privacy"] as const;
+export const PUBLIC_PAGES = ["/", "/diagrams", "/templates", "/pricing", "/changelog", "/contact", "/privacy", "/terms"] as const;
 
 /** Never worth indexing: an empty editor, and the page shown only while the site is being updated. */
 export const UNLISTED_PAGES = ["/editor", "/maintenance"] as const;

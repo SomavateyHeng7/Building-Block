@@ -22,7 +22,14 @@ let elk: Promise<Elk> | null = null;
 
 /** ELK itself, loaded on first use (the bundled build: it runs on the page, so no worker file has to be served). */
 function loadElk(): Promise<Elk> {
-  elk ??= import("elkjs/lib/elk.bundled.js").then(({ default: ELK }) => new ELK() as unknown as Elk);
+  elk ??= import("elkjs/lib/elk.bundled.js").then(
+    ({ default: ELK }) => new ELK() as unknown as Elk,
+    (error: unknown) => {
+      // Forget a failed load, so the next try fetches it again instead of failing straight away.
+      elk = null;
+      throw error;
+    },
+  );
   return elk;
 }
 

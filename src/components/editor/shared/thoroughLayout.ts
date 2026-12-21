@@ -3,6 +3,7 @@ import { isSequenceSection } from "@/lib/diagram/factory";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
 import type { TidyDirection } from "@/lib/diagram/layout/autoLayout";
 import { toast } from "@/lib/editor/toast";
+import { reportIfStaleApp } from "@/lib/editor/staleApp";
 import { focusNodes } from "../canvas/canvasFocus";
 
 /** Whether a thorough layout is being worked out, so its buttons can say so and not start a second. */
@@ -28,7 +29,8 @@ export async function layOutThoroughly(direction: TidyDirection, fit?: () => voi
     // Into view as a whole: what moved may be anywhere now.
     if (fit) fit();
     else focusNodes(getActiveSection(useDiagramStore.getState().diagram).nodes.map((node) => node.id));
-  } catch {
+  } catch (error) {
+    if (reportIfStaleApp(error)) return;
     toast.error("Couldn't lay the diagram out", { description: "Try Tidy instead: it's simpler, and works the same way." });
   } finally {
     useThoroughLayout.setState({ busy: false });

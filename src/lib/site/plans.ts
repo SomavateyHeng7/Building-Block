@@ -4,7 +4,8 @@
  *
  * **Going live with a plan:** give it a `price`, set `status: "available"` and a `checkoutUrl` (e.g. a Stripe
  * Payment Link). The page then shows the price and a Subscribe button instead of "Coming soon". Taking money also
- * means updating the privacy notice (and `PRIVACY_VERSION`) and adding terms of sale; see docs/13-public-pages.md.
+ * means updating the privacy notice (and `PRIVACY_VERSION`) and adding self-serve terms of sale (payment, renewal,
+ * refunds) to /terms, which today covers sales only by pointing to the agreement made with the buyer; see docs/13-public-pages.md.
  */
 
 export interface PlanPrice {
