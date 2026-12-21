@@ -207,7 +207,12 @@ const MASTER_SHAPES: [RegExp, BlockShape][] = [
   [/^note$|sticky note|annotation/i, "note"],
 ];
 
+const OWN_SHAPES = new Set<BlockShape>(["process", "terminal", "decision", "data", "document", "database", "subprocess", "ellipse", "triangle", "hexagon", "star", "arrow", "callout", "cloud", "note"]);
+
 function shapeFor(sheet: Sheet): BlockShape | undefined {
+  // Written by Building Block's own Visio export, which draws its shapes without a stencil.
+  const own = sheet.user.get("BBShape") as BlockShape | undefined;
+  if (own && OWN_SHAPES.has(own)) return own;
   const name = sheet.masterName.replace(/\.\d+$/, "");
   for (const [pattern, shape] of MASTER_SHAPES) if (pattern.test(name)) return shape;
   return undefined;
@@ -401,10 +406,14 @@ export async function parseVisio(bytes: Uint8Array, legend: LegendEntry[] = []):
   }
 
   const made: LegendEntry[] = [];
-  const categoryFor = (color: string) => {
-    const existing = [...legend.filter((entry) => entry.label.startsWith(IMPORTED_CATEGORY)), ...made].find((entry) => entry.color.toLowerCase() === color);
+  /** The legend category for a fill: one named by the shape's Category data when it has one, else by its colour. */
+  const categoryFor = (color: string, name?: string) => {
+    const label = name?.trim().slice(0, 60);
+    const existing = label
+      ? [...legend, ...made].find((entry) => entry.label.toLowerCase() === label.toLowerCase())
+      : [...legend.filter((entry) => entry.label.startsWith(IMPORTED_CATEGORY)), ...made].find((entry) => entry.color.toLowerCase() === color);
     if (existing) return existing.key;
-    const entry = { key: createId("legend"), label: `${IMPORTED_CATEGORY} ${color}`, color };
+    const entry = { key: createId("legend"), label: label || `${IMPORTED_CATEGORY} ${color}`, color };
     made.push(entry);
     return entry.key;
   };
@@ -535,6 +544,8 @@ export async function parseVisio(bytes: Uint8Array, legend: LegendEntry[] = []):
       const details: NodeDetails = {};
       const values: Record<string, string> = {};
       for (const [label, raw] of sheet.data) {
+        // A shape's category names its legend entry (see categoryFor), not a field.
+        if (/^category$/i.test(label.trim())) continue;
         const value = raw.slice(0, MAX_FIELD_VALUE);
         const detail = builtInDetail(label);
         if (detail && detail !== "link") details[detail] = value;
@@ -622,6 +633,11 @@ export async function parseVisio(bytes: Uint8Array, legend: LegendEntry[] = []):
       const noFill = num(item.sheet.cells, "FillPattern", 1) === 0;
       const fillCell = item.sheet.cells.get("FillForegnd");
       const fill = noFill ? undefined : fillCell === "Themed" ? themedFill(item.sheet.cells) : (hexColor(fillCell) ?? "#ffffff");
+      const categoryName = item.sheet.data.find(([label]) => /^category$/i.test(label.trim()))?.[1];
+      // A last line repeating the Technology data is how exports (this app's included) show it under the name.
+      const textLines = item.sheet.text.split("\n");
+      const shownTechnology = textLines.length > 1 && details.technology && textLines.at(-1)!.trim() === details.technology.trim();
+      const text = shownTechnology ? textLines.slice(0, -1).join("\n") : item.sheet.text;
       const turn = quarterTurn(item.sheet);
       const rotation = turn && shape && shapeInfo(shape).path ? turn : undefined;
       const sideways = turn === 90 || turn === 270;
@@ -637,10 +653,10 @@ export async function parseVisio(bytes: Uint8Array, legend: LegendEntry[] = []):
         ...extra,
         data: {
           kind: "block",
-          label: item.sheet.text || masterLabel(item.sheet) || (item.sheet.type === "Foreign" ? "Picture" : "Untitled"),
+          label: text || masterLabel(item.sheet) || (item.sheet.type === "Foreign" ? "Picture" : "Untitled"),
           containerId: parentId ?? null,
           ...details,
-          ...(fill ? { colorKey: categoryFor(fill) } : {}),
+          ...(fill ? { colorKey: categoryFor(fill, categoryName) } : {}),
           ...(shape && shape !== "process" ? { shape } : {}),
           ...(rotation ? { rotation } : {}),
           ...(outline && outline !== "#000000" ? { outlineColor: outline } : {}),
@@ -717,7 +733,11 @@ export async function parseVisio(bytes: Uint8Array, legend: LegendEntry[] = []):
         // Visio's Dynamic connector goes in right angles, unless set to curve or go straight.
         const route = num(cells, "ConLineRouteExt", 0);
         const style = num(cells, "ShapeRouteStyle", 0);
-        const dynamic = /dynamic connector|connector/i.test(line.sheet.masterName);
+        // ObjType 2: routable, which is what a dynamic connector is, with or without a stencil master.
+        const dynamic = /dynamic connector|connector/i.test(line.sheet.masterName) || num(cells, "ObjType", 0) === 2;
+        const said = (name: string) => line.sheet.data.find(([label]) => label.trim().toLowerCase() === name)?.[1]?.slice(0, MAX_FIELD_VALUE);
+        const protocol = said("protocol");
+        const description = said("description");
         edges.push({
           id: createId("edge"),
           source,
@@ -725,6 +745,8 @@ export async function parseVisio(bytes: Uint8Array, legend: LegendEntry[] = []):
           ...sides,
           autoSides: true,
           ...(line.sheet.text ? { label: line.sheet.text.replace(/\n/g, " ") } : {}),
+          ...(protocol ? { protocol } : {}),
+          ...(description ? { description } : {}),
           ...connectionEnds(begin, end),
           shape: route === 2 ? "curved" : !dynamic || style === 2 ? "straight" : "step",
           ...look,

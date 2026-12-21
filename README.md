@@ -35,6 +35,8 @@ device, like draw.io's device storage. The app holds the diagram in memory only 
   (undoable) or opens its tabs beside the current ones so **Compare tabs** shows what changed
 - **Solution document:** a Markdown write-up of every tab (components, connections, internal designs), the legend, open
   comments and version history, linking the PNGs exported with it
+- **Visio:** import `.vsdx` drawings, and export to `.vsdx` with shapes, containers, glued connectors, Shape Data and
+  layers. Progress toward every Visio Plan 2 feature is tracked in [docs/20-visio-parity.md](docs/20-visio-parity.md)
 - Export as code: a **Mermaid** flowchart (or sequence code) or **C4-PlantUML** per tab, for documentation kept in git
 - **Find (Ctrl/⌘+F):** search names, technology, owner, category, notes and connections across every tab and
   internal design; picking a result opens its tab, selects it and zooms to it
@@ -50,7 +52,7 @@ device, like draw.io's device storage. The app holds the diagram in memory only 
 - Built-in templates (L0 architecture, three-tier web application, event-driven microservices with an internal
   design, serverless API, data platform, a draw.io-style flowchart and a sequence diagram); to reuse your own layout and legend, save it as a file and use **Start from a
   file** on the templates page, which opens a copy and leaves the file alone
-- Export dialog: pick any mix of PNG, SVG, PDF, component list (CSV), connection list (CSV) and the diagram
+- Export dialog: pick any mix of PNG, SVG, PDF, a **Visio drawing (.vsdx)**, component list (CSV), connection list (CSV) and the diagram
   file (JSON), and which tabs and internal designs to picture. Download it all as **one file** (a `.zip`,
   or a single PDF with a page per view) or as **separate files**. The dialog shows exactly what you'll get;
   the CSVs say which component each internal item is part of

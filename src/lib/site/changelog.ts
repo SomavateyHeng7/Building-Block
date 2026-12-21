@@ -12,6 +12,15 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: "2026-12-21",
+    title: "Save as Visio",
+    changes: [
+      "Export any diagram as a Visio drawing (.vsdx): every tab and internal design is a page, shapes keep their look, and connectors stay glued when you move things in Visio.",
+      "Categories, details and your own fields go across as Shape Data, with layers and locks.",
+      "Visio drawings made by Building Block open again with their shapes, categories, protocols and descriptions intact.",
+    ],
+  },
+  {
+    date: "2026-12-21",
     title: "Terms of use, and kinder error pages",
     changes: [
       "Read the terms of use, linked at the bottom of every page: your diagrams are yours, and stay on your device.",

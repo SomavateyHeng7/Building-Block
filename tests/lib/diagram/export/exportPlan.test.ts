@@ -92,3 +92,13 @@ describe("planExport", () => {
     expect(describeFiles(result.files)).toBe("3 PNG images, 1 PDF and the component list");
   });
 });
+
+describe("Visio export in the plan", () => {
+  it("is one .vsdx for the whole diagram, named after it", async () => {
+    const { createBlankDiagram } = await import("@/lib/diagram/factory");
+    const diagram = { ...createBlankDiagram("Payments"), name: "Payments" };
+    const result = planExport(diagram, { views: exportViews(diagram), formats: ["vsdx"], bundle: "one" });
+    expect(result.files).toEqual([{ name: "payments.vsdx", format: "vsdx", views: [] }]);
+    expect(describeFiles(result.files)).toBe("the Visio drawing");
+  });
+});

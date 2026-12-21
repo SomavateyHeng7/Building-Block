@@ -33,7 +33,7 @@ import {
   renderSvg,
   type RenderedComposite,
 } from "@/lib/diagram/export/export";
-import { DATA_FORMATS, IMAGE_FORMATS, describeFiles, planExport, type ExportFormat, type ExportView } from "@/lib/diagram/export/exportPlan";
+import { CODE_FORMATS, DATA_FORMATS, IMAGE_FORMATS, describeFiles, planExport, type ExportFormat, type ExportView } from "@/lib/diagram/export/exportPlan";
 import HistoryDialog from "./dialogs/HistoryDialog";
 import { buildViewerHtml } from "@/lib/diagram/export/exportViewer";
 import { solutionDocument } from "@/lib/diagram/export/exportDocument";
@@ -66,7 +66,7 @@ const DIVIDER ="mx-1 hidden h-5 w-px bg-zinc-200 sm:block dark:bg-zinc-800";
 const EXPORT_PREFS_KEY = "bb:export";
 /** Earlier versions remembered only the picture style, under this key. */
 const OLD_EXPORT_THEME_KEY = "bb:exportTheme";
-const ALL_FORMATS = [...IMAGE_FORMATS, ...DATA_FORMATS];
+const ALL_FORMATS = [...IMAGE_FORMATS, ...CODE_FORMATS, ...DATA_FORMATS];
 
 /** The last export's choices, so the dialog opens the way it was left. */
 function readExportPrefs(): ExportPrefs {
@@ -494,6 +494,17 @@ export default function Toolbar({
             return connectionsCsv(diagram);
           case "json":
             return new Blob([JSON.stringify(diagram, null, 2)], { type: "application/json" });
+          case "vsdx": {
+            const { buildVsdx } = await import("@/lib/diagram/export/exportVisio");
+            const { bytes, skipped } = buildVsdx(diagram);
+            if (skipped.length) {
+              toast.warning(`Left ${skipped.length === 1 ? "a sequence tab" : `${skipped.length} sequence tabs`} out of the Visio drawing`, {
+                description: "Visio has no sequence diagrams without its UML stencils. Export them as Mermaid or PNG instead.",
+                details: skipped,
+              });
+            }
+            return new Blob([bytes as BlobPart], { type: "application/vnd.ms-visio.drawing" });
+          }
         }
       };
 

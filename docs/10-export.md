@@ -29,6 +29,7 @@ Files involved:
 | **Component list (CSV)** | The whole diagram | The solution document's component catalogue |
 | **Connection list (CSV)** | The whole diagram | Interface lists |
 | **Diagram file (JSON)** | The whole diagram | A copy to open again |
+| **Visio drawing** | One `<diagram>.vsdx`: a page per architecture tab and per internal design (`<tab> - <component> (internal)`), linked from its component by a hyperlink. Shapes keep their geometry (written as formulas of Width/Height, so they resize in Visio), fill, outline, text style, rotation, layer and lock; containers are Visio containers with their members related; connections are dynamic connectors glued to both shapes; details, category and fields are Shape Data. Sequence tabs are left out, with a warning. Read back losslessly by the Visio import (tested) | Teams that work in Visio |
 
 A *view* is a tab or a component's internal design. Pictures include a **title** above and (unless turned off) a **legend** below
 listing **only the categories used in that view**. Pictures are taken from the canvas, so they show text boxes,
@@ -75,6 +76,7 @@ stem: `plan` (single tab), `plan-current` (several tabs), `plan-current-orders-i
 | Component list | `<diagram>-components.csv` |
 | Connection list | `<diagram>-connections.csv` |
 | Diagram file | `<diagram>.json` |
+| Visio drawing | `<diagram>.vsdx` (`exportVisio.ts`, loaded on first use) |
 
 Then: names that collide (e.g. two tabs both called "Current") are numbered (`-2`); and when bundling and there
 is more than one file, `zipName` is `<diagram>.zip`. **Why a PDF counts as one file:** a multi-page PDF already

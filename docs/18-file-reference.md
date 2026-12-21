@@ -183,6 +183,7 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/features/hints.ts` | "Check before you share": unconnected components, connections without a protocol, components without an owner (flowcharts: only unconnected steps) |
 | `diagram/import/importDrawio.ts` | draw.io (.drawio/.xml, compressed or not) → architecture tabs |
 | `diagram/import/importMermaid.ts` | Mermaid `sequenceDiagram` → a sequence (frames, activations); `tokenizeMermaidLine` for highlighting; `ImportError` |
+| `diagram/export/exportVisio.ts` | `buildVsdx`: the diagram as a Visio drawing (.vsdx); `shapeGeometry`, `xmlText` |
 | `diagram/export/exportMermaid.ts` | A sequence → Mermaid code, and code applied back keeping colours, descriptions and links; `mermaidLineOf` / `mermaidIdAtLine` |
 | `diagram/import/xml.ts` | Small XML reader used by the draw.io import |
 | `editor/zip.ts` | Minimal ZIP writer |

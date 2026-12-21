@@ -19,6 +19,21 @@ want to reverse.
 - **Consequences:** reloads lose unsaved work, so every exit path warns (principle 3); autosave only where the File
   System Access API can write in place; the legacy page migrates old browser copies out.
 
+### Visio parity without a server (December 2026)
+
+- **Context:** the goal is everything Visio Plan 2 offers ([parity](20-visio-parity.md)). Some of it (co-authoring,
+  share links, live data, Teams, Power BI) is built on Microsoft's cloud.
+- **Decision:** **store nothing, anywhere.** No backend, no accounts, no database, no relay that sees diagrams. Those
+  features are matched only in ways that keep the diagram in the user's file, browser and hands: a share link that
+  carries the diagram in the address's `#` part (browsers never send it to the server), merging a reviewer's copy
+  (built), re-importing a spreadsheet instead of a live link, and open file formats instead of Office integrations.
+- **Alternatives:** a Team plan with cloud storage and real-time co-authoring (needs a server holding diagrams);
+  peer-to-peer co-authoring over WebRTC (still needs a signalling server, and corporate networks often block it).
+  Both are rejected for now, not for ever: revisit only with a new entry here, a new privacy notice and a security
+  review.
+- **Consequences:** phase 4 of the parity plan becomes these no-storage versions; any feature that would send a
+  diagram anywhere is out of scope. Reviews should reject code that uploads, stores or relays diagram content.
+
 ### Repair files instead of rejecting them
 
 - **Decision:** `parseDiagram` fixes what it can and reports each fix; it only throws for input that isn't a

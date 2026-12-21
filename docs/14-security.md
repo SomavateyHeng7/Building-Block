@@ -128,6 +128,7 @@ A diagram, legend or comment file can come from anyone, so what is read from it 
 | PlantUML export | PlantUML runs `%function()` calls (such as `%getenv`) found in text when it renders | `%` is written as `<U+0025>`; newlines are flattened so a name can't start a `!include` line |
 | Mermaid export | A name starting a new line (`click … call …`) | Names are flattened to one line and quoted |
 | CSV | Spreadsheet formulas (`=HYPERLINK(…)`) | `csvCell` prefixes risky cells (see [export](10-export.md)) |
+| Visio (`.vsdx`) | Text closing an XML attribute or element and adding shapes or formulas | `xmlText` escapes `& < > "` and drops characters XML can't hold; formulas are built only from numbers and shape ids, never from diagram text |
 | Viewer (`.html`) | Diagram text running as script in the downloaded page | Everything is HTML-escaped; pictures are `<img>` data addresses (images never run script); the logo must be a PNG/JPEG/WebP data address |
 
 `tests/lib/security.test.ts` holds hostile inputs for each. **Any new export or import must add one.**

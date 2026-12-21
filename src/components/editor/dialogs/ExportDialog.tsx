@@ -52,6 +52,7 @@ const FORMAT_INFO: Record<ExportFormat, { label: string; hint: string }> = {
   "connections-csv": { label: "Connection list", hint: "CSV of who talks to whom" },
   document: { label: "Solution document", hint: "Markdown write-up; add PNG for pictures" },
   json: { label: "Diagram file", hint: "JSON to open again later" },
+  vsdx: { label: "Visio drawing", hint: ".vsdx to open and edit in Visio" },
 };
 
 const MORE_FORMATS = [...CODE_FORMATS, ...DATA_FORMATS];
