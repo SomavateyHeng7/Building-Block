@@ -23,7 +23,8 @@ const FONT_FAMILY = "Arial, Helvetica, sans-serif";
 function keepInPicture(node: HTMLElement): boolean {
   const classes = node.classList;
   return (
-    !classes?.contains("react-flow__resize-control") && !classes?.contains("react-flow__handle") && !classes?.contains("bb-comment-marker")
+    !classes?.contains("react-flow__resize-control") && !classes?.contains("react-flow__handle") && !classes?.contains("bb-comment-marker") &&
+    !classes?.contains("bb-linked-badge")
   );
 }
 
@@ -37,6 +38,8 @@ export interface ImageExportOptions {
   dark: boolean;
   /** A logo and accent colour for the title bar. */
   branding?: Branding;
+  /** The view's alt text (`DiagramSection.alt`), put in the SVG's description. */
+  alt?: string;
 }
 
 /** The accent bar across the top of a branded picture. */
@@ -233,7 +236,12 @@ export function pdfPageLayout(picture: { width: number; height: number }, setup:
 }
 
 /** A PDF with one page per picture: each page sized to its picture, or on the paper chosen (`pdfPageLayout`). */
-export async function pdfFromPages(pages: RenderedComposite[], setup: PdfPageSetup = DEFAULT_PDF_PAGE): Promise<Blob> {
+export async function pdfFromPages(
+  pages: RenderedComposite[],
+  setup: PdfPageSetup = DEFAULT_PDF_PAGE,
+  /** The document's title and subject (the tabs' alt text), which PDF readers show and read out. */
+  about?: { title?: string; subject?: string },
+): Promise<Blob> {
   const { jsPDF } = await import("jspdf");
   let pdf: InstanceType<typeof jsPDF> | null = null;
   for (const page of pages) {
@@ -245,6 +253,9 @@ export async function pdfFromPages(pages: RenderedComposite[], setup: PdfPageSet
     pdf.addImage(page.canvas.toDataURL("image/png"), "PNG", layout.x, layout.y, layout.width, layout.height);
   }
   if (!pdf) throw new Error("Nothing to put in the PDF");
+  if (about?.title || about?.subject) {
+    pdf.setProperties({ ...(about.title ? { title: about.title } : {}), ...(about.subject ? { subject: about.subject.slice(0, 2000) } : {}) });
+  }
   return pdf.output("blob");
 }
 
@@ -306,7 +317,7 @@ export function componentsCsv(diagram: Diagram): Blob {
 export function componentRows(diagram: Diagram): string[][] {
   const categories = new Map(diagram.legend.map((entry) => [entry.key, entry.label]));
   const rows: string[][] = [
-    ["Section", "Part of", "Type", "Name", "Container", "Category", "Icon", "Technology", "Owner", "Description", "Notes", "Link"],
+    ["Section", "Part of", "Type", "Name", "Container", "Category", "Icon", "Technology", "Owner", "Description", "Notes", "Link", "Alt text", ...(diagram.fields ?? [])],
   ];
   for (const section of diagram.sections) {
     for (const view of viewsOf(section)) {
@@ -326,6 +337,8 @@ export function componentRows(diagram: Diagram): string[][] {
           node.data.description ?? "",
           node.data.notes ?? "",
           node.data.link ?? "",
+          node.data.alt ?? "",
+          ...(diagram.fields ?? []).map((field) => node.data.fields?.[field] ?? ""),
         ]);
       }
     }
@@ -342,7 +355,7 @@ const escapeXml = (value: string) =>
  */
 export async function renderSvg(options: ImageExportOptions): Promise<Blob> {
   const { toSvg } = await import("html-to-image");
-  const { viewport, bounds, title, legend, dark, branding } = options;
+  const { viewport, bounds, title, legend, dark, branding, alt } = options;
   const logo = await loadLogo(branding);
   const width = Math.ceil(bounds.width + PADDING * 2);
   const height = Math.ceil(bounds.height + PADDING * 2);
@@ -378,7 +391,10 @@ export async function renderSvg(options: ImageExportOptions): Promise<Blob> {
     : "";
 
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${totalWidth}" height="${totalHeight}" viewBox="0 0 ${totalWidth} ${totalHeight}" font-family="${FONT_FAMILY}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${totalWidth}" height="${totalHeight}" viewBox="0 0 ${totalWidth} ${totalHeight}" font-family="${FONT_FAMILY}" role="img" aria-labelledby="bb-title${alt ? " bb-desc" : ""}">` +
+    // Screen readers and search read these: the title, and the alt text written for the tab.
+    `<title id="bb-title">${escapeXml(title)}</title>` +
+    (alt ? `<desc id="bb-desc">${escapeXml(alt)}</desc>` : "") +
     `<rect width="100%" height="100%" fill="${colors.background}"/>` +
     (hasBranding(branding) && branding.color ? `<rect width="${totalWidth}" height="${ACCENT_HEIGHT}" fill="${branding.color}"/>` : "") +
     (logo && branding?.logo

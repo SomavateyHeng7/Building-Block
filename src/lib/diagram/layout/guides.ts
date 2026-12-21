@@ -262,3 +262,63 @@ function sizeMatches(box: Box, edges: ResizeEdges, others: Box[]): Gap[] {
   }
   return marks;
 }
+
+/**
+ * The smallest move (within `threshold`) that puts the box's left, middle or right on a vertical ruler guide, and
+ * its top, middle or bottom on a horizontal one; null on an axis with no guide close enough.
+ */
+export function snapToGuides(moving: Box, guides: { x?: readonly number[]; y?: readonly number[] }, threshold: number): { dx: number | null; dy: number | null } {
+  function best(stops: number[], lines: readonly number[] | undefined): number | null {
+    let delta: number | null = null;
+    for (const line of lines ?? []) {
+      for (const own of stops) {
+        const candidate = line - own;
+        if (Math.abs(candidate) <= threshold && (delta === null || Math.abs(candidate) < Math.abs(delta))) delta = candidate;
+      }
+    }
+    return delta;
+  }
+  return { dx: best(xStops(moving), guides.x), dy: best(yStops(moving), guides.y) };
+}
+
+/** How far to move a box so its top-left corner lands on the grid. */
+export function snapToGrid(position: Position, size: number): { dx: number; dy: number } {
+  if (!(size > 0)) return { dx: 0, dy: 0 };
+  return { dx: Math.round(position.x / size) * size - position.x, dy: Math.round(position.y / size) * size - position.y };
+}
+
+/**
+ * Where to put a new box of `size` near `preferred` (its top-left) so it doesn't land on top of another: the
+ * nearest spot, trying rings further and further out, clear of every box by `margin`. `preferred` when it's free.
+ */
+export function freeSpot(preferred: Position, size: { width: number; height: number }, boxes: readonly Box[], margin = 16): Position {
+  const clear = (x: number, y: number) =>
+    boxes.every(
+      (box) =>
+        x + size.width + margin <= box.x || box.x + box.width + margin <= x || y + size.height + margin <= box.y || box.y + box.height + margin <= y,
+    );
+  if (clear(preferred.x, preferred.y)) return preferred;
+  const step = 24;
+  for (let ring = 1; ring <= 40; ring++) {
+    let found: Position | null = null;
+    let nearest = Infinity;
+    for (let i = -ring; i <= ring; i++) {
+      for (const [dx, dy] of [
+        [i, -ring],
+        [i, ring],
+        [-ring, i],
+        [ring, i],
+      ]) {
+        const x = preferred.x + dx * step;
+        const y = preferred.y + dy * step;
+        const distance = dx * dx + dy * dy;
+        if (distance < nearest && clear(x, y)) {
+          nearest = distance;
+          found = { x, y };
+        }
+      }
+    }
+    if (found) return found;
+  }
+  return preferred;
+}

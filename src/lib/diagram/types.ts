@@ -29,6 +29,13 @@ export interface NodeDetails {
   notes?: string;
   /** An http(s) address for the ticket, decision record or document this relates to. */
   link?: string;
+  /**
+   * Alt text: what the shape shows, for someone who can't see it (read out on the canvas by screen readers and put in
+   * exports). Absent: its name and kind are read.
+   */
+  alt?: string;
+  /** Values of the diagram's own fields (`Diagram.fields`), by field name, as Visio's Shape Data. */
+  fields?: Record<string, string>;
 }
 
 export type HeaderPosition = "top" | "bottom" | "left" | "right";
@@ -87,6 +94,11 @@ export interface BlockNodeData extends NodeDetails, BlockTextStyle {
   [key: string]: unknown;
   kind: "block";
   label: string;
+  /**
+   * Set when the component is shown in more than one view (tab or internal design): every copy has the same `ref`,
+   * and its name, category, icon and details are kept the same everywhere (`syncLinkedComponents`).
+   */
+  ref?: string;
   /** Undefined when unassigned, e.g. after its legend entry was removed. */
   colorKey?: BlockColorKey;
   containerId: string | null;
@@ -108,6 +120,28 @@ export interface BlockNodeData extends NodeDetails, BlockTextStyle {
 export interface ComponentDetail {
   nodes: DiagramNode[];
   edges?: DiagramEdge[];
+  /** Guides dragged from the rulers on this canvas. */
+  guides?: CanvasGuides;
+}
+
+/**
+ * Guide lines dragged out of the rulers (as in Visio): vertical ones at each `x`, horizontal at each `y`, in canvas
+ * pixels. Boxes snap to them while dragged. Not drawn in exports.
+ */
+export interface CanvasGuides {
+  x?: number[];
+  y?: number[];
+}
+
+/**
+ * A layer, as Visio's: a named set of shapes that can be hidden (from the canvas and image exports) or locked
+ * together, e.g. Network, Security, Data. A shape is on one layer at most.
+ */
+export interface Layer {
+  id: string;
+  name: string;
+  hidden?: true;
+  locked?: true;
 }
 
 export type TextAlign = "left" | "center" | "right";
@@ -163,6 +197,10 @@ export interface DiagramNode {
   parentId?: string;
   data: DiagramNodeData;
   zIndex?: number;
+  /** Can't be moved, resized, turned or deleted until unlocked (Visio's Protection); still selectable and editable. */
+  locked?: true;
+  /** The id of the layer (`Diagram.layers`) it's on; absent: on none, so always shown. */
+  layer?: string;
 }
 
 /** Which side of a component a connection attaches to. */
@@ -356,6 +394,10 @@ export interface DiagramSection {
   edges?: DiagramEdge[];
   /** Set on sequence tabs. */
   sequence?: SequenceDiagram;
+  /** Guides dragged from the rulers on this tab. */
+  guides?: CanvasGuides;
+  /** Alt text for the whole tab: what it shows, put in exports for screen readers. */
+  alt?: string;
 }
 
 /** A reviewer's note on a component, container or connection. */
@@ -406,8 +448,35 @@ export interface Diagram {
   icons?: CustomIcon[];
   /** Review comments, newest last. */
   comments?: ReviewComment[];
+  /** Layers shapes can be put on, in the order listed. */
+  layers?: Layer[];
+  /** The names of the diagram's own fields (Visio's Shape Data), in the order shown; values are on each shape. */
+  fields?: string[];
+  /** The team's architecture rules, checked by Check before you share. */
+  rules?: ArchitectureRule[];
   /** Named snapshots of the diagram, oldest first (see checkpoints.ts). */
   checkpoints?: Checkpoint[];
   createdAt: string;
   updatedAt: string;
 }
+
+/** Which components a rule is about. `value` is a legend key, a container's name, a layer id or technology words. */
+export interface RuleMatch {
+  by: "any" | "category" | "container" | "layer" | "technology";
+  value?: string;
+}
+
+/** What a rule asks a component to have filled in: a built-in detail, or one of the diagram's fields. */
+export type RuleDetail = "owner" | "technology" | "description" | "link" | `field:${string}`;
+
+/**
+ * A rule the team's diagrams should keep, checked on every architecture tab and internal design (as ArchiMate and
+ * fitness functions do, in a form anyone can set up): connections that mustn't exist, details every component of a
+ * kind needs, the protocols connections may use, and how many connections one component may have.
+ */
+export type ArchitectureRule = { id: string; name?: string } & (
+  | { kind: "forbid-connection"; from: RuleMatch; to: RuleMatch }
+  | { kind: "require-detail"; match: RuleMatch; detail: RuleDetail }
+  | { kind: "allowed-protocols"; match: RuleMatch; protocols: string[] }
+  | { kind: "max-connections"; match: RuleMatch; max: number }
+);

@@ -546,3 +546,46 @@ want to reverse.
 - **Consequences:** a free line can't be glued to a box (draw a connection for that). Rotation is quarter turns only,
   of the shape inside its box, so lines still join sides by name; no shortcut, since Ctrl+L / Ctrl+R are the browser's.
 
+### Layers, locks, guides and fields, as in Visio but kept simple
+
+- **Context:** Visio organises big drawings with layers (show, hide, lock a set of shapes), locks single shapes,
+  lines shapes up to ruler guides and a grid, and keeps Shape Data that it fills from spreadsheets. Teams moving
+  from Visio expect these, and bring `.vsdx` files.
+- **Decision:** layers belong to the diagram, not a tab, and a shape is on one layer at most (Visio allows several:
+  the rare case isn't worth the harder menu). A lock is a flag on the shape; a locked layer locks its shapes too.
+  Locked shapes are kept out of moving, resizing, nudging, tidying and deleting in the store, not only on the
+  canvas, so every way in obeys it. Grid, snap and ruler settings are per device (`localStorage`, as the theme is);
+  guides are per tab, in the file, because they're part of how a drawing is laid out. Fields are named once on the
+  diagram (so a CSV column and an export column mean the same thing everywhere) and valued per component; CSV
+  rows are matched to components by name. Visio import reads the `.vsdx` zip in the browser
+  (`DecompressionStream`), with no library and nothing uploaded.
+- **Alternatives:** a Visio library (large, and most read files on a server); layers per tab (the same layer would
+  be made again on every tab).
+- **Consequences:** hidden layers are left out of pictures only; component lists, Mermaid and the document still
+  list everything, since a hidden shape is still part of the design. Snap to grid applies to moving and dropping,
+  not resizing. Visio's line ends come in as the nearest of the marks here (its 46 ends, by draw.io's table), its
+  themed fills as the colour Visio paints (theme, quick style, fill style and variant) turned into legend categories,
+  and shapes it doesn't recognise as plain boxes. Themed line colours and gradients are simplified, not read.
+
+### Phase 4: commands registered by their owners, rules as data, linked copies, ELK on demand
+
+- **Command palette:** commands are registered by the component that owns the button (`useRegisterCommands`), read
+  when the palette opens, instead of one central list. A command then runs exactly what its button runs, and can't
+  be offered when its button isn't on screen (the shapes panel hidden, a sequence tab). Store-only commands live in
+  the palette itself.
+- **Rules:** four kinds, each a small piece of data with plain matches (category, container name, layer, technology
+  words), not a query language: anyone on the team can read and set them, and they're kept in the file so every
+  copy is checked the same way. They report through Check, as hints never block saving or exporting.
+- **One component, many views:** copies share a `ref` and are kept the same after every edit (`syncLinkedComponents`
+  in `commit`), rather than one model object with views pointing at it. Every existing feature (exports, search,
+  compare, rules, sequence links) keeps working on plain nodes, and a file stays readable without the link. The cost
+  is a scan of the diagram's components per edit, measured with the performance tests. Plain copies (paste, duplicate,
+  a duplicated tab) are never linked: a Target tab made from Current must change on its own. The internal design
+  stays with the copy it was drawn in.
+- **ELK:** the thorough layout uses `elkjs` (EPL-2.0 or GPL-3.0, used unmodified as a library), loaded only when asked
+  for, so the editor's first load doesn't grow by its 1.4 MB. Tidy stays the default: it's instant and predictable.
+- **Importers without drawings** (Mermaid flowcharts, Terraform, CSV) describe boxes and links and share one builder
+  that lays them out with Tidy, so they all look like a diagram drawn here. Terraform is read as text only: nothing is
+  planned or run, and no provider is contacted.
+- **Presenting flow by flow** is screen state (`usePresentation`), like presenting itself; it changes nothing in the
+  file. Its order reuses the step numbers, so a typed order is presented as written.

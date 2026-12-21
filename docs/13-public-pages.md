@@ -73,7 +73,7 @@ enforcement on changes that wording to "allows", and `/pricing` must say so too.
 
 - **New blank diagram** (default legend), **Open a diagram file** (the picker), or **drop a `.json` anywhere** on
   the page (a full-page overlay appears while a file is dragged over; leaving it means the drag left the window).
-- The three ways in (**New**, **Open**, **Import from draw.io or Mermaid**) sit in one row on wide screens.
+- The three ways in (**New**, **Open**, **Import from Visio, draw.io or Mermaid**) sit in one row on wide screens.
 - **Start from a template:** cards with the template's real `TemplatePreview` (the same picture as on the templates
   page), 2, 3 or 4 to a row as the screen widens. Recently used templates come first; each card says what is in it
   ("3 tabs: … · 3 to 6 components each"). A **Browse by category** row links to `/templates?category=Process` etc.

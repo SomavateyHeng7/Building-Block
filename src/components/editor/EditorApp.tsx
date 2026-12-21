@@ -19,13 +19,15 @@ import DetailBar from "./panels/DetailBar";
 import CompareBar from "./dialogs/CompareBar";
 import SearchDialog from "./dialogs/SearchDialog";
 import ShortcutsHelp from "./dialogs/ShortcutsHelp";
+import CommandPalette from "./dialogs/CommandPalette";
+import { useRegisterCommands } from "./shared/commands";
 import Announcer from "./shared/Announcer";
 import DeleteContainerDialog from "./dialogs/DeleteContainerDialog";
 import { ungroup } from "./shared/deletePrompt";
 import { startEditingEdge } from "./canvas/edges/edgeEditing";
 import { requestRename } from "./canvas/nodes/renameRequest";
 import PresentBar from "./PresentBar";
-import { presentTab, startPresenting, stopPresenting, usePresentation } from "./shared/presentation";
+import { presentStep, presentTab, setPresentingFlow, startPresenting, stopPresenting, usePresentation } from "./shared/presentation";
 import { useDetailsRequest } from "./shared/detailsPanel";
 import { Icon } from "./shared/Icon";
 import PanelToggle from "./panels/PanelToggle";
@@ -38,6 +40,7 @@ import { nextSlotInContainer, nudgeNodes } from "@/lib/diagram/layout/layout";
 import { saveDiagramToFile, supportsFilePicker, useFileStore, useIsDirty } from "@/lib/diagram/persistence/file";
 import { clearRecoveryCopy, isRecoveryEnabled, markLostUnsaved, useRecoveryEnabled, writeRecoveryCopy } from "@/lib/diagram/persistence/recovery";
 import { toast } from "@/lib/editor/toast";
+import { importDroppedFile } from "./shared/importAsTabs";
 
 /** Wait this long after the last edit before writing to the open file. */
 const AUTOSAVE_DELAY_MS = 1000;
@@ -76,6 +79,7 @@ export default function EditorApp() {
   useDocumentTitle(opened ? editorTitle(diagram.name, dirty) : EDITOR_TITLE);
   const [helpOpen, setHelpOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState<false | "find" | "replace">(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   // Below the lg breakpoint the palette and properties panels are drawers over the canvas.
   const [drawer, setDrawer] = useState<"palette" | "properties" | null>(null);
   // On wide screens the panels sit beside the canvas and can be collapsed to give it more room.
@@ -125,6 +129,20 @@ export default function EditorApp() {
       return next;
     });
   }
+  const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  useRegisterCommands("editor", [
+    { id: "find", label: "Find in diagram…", group: "Edit", keys: `${mod}F`, words: "search", run: () => setSearchOpen("find") },
+    { id: "replace", label: "Replace…", group: "Edit", keys: "Ctrl+H", words: "find rename", edits: true, run: () => setSearchOpen("replace") },
+    { id: "present", label: "Present", group: "Present", keys: "F5", words: "slideshow full screen", run: startPresenting },
+    { id: "shortcuts", label: "Keyboard shortcuts", group: "Help", keys: "?", words: "keys help", run: () => setHelpOpen(true) },
+    ...(wide
+      ? [
+          { id: "toggle-palette", label: hidden.palette ? "Show the shapes panel" : "Hide the shapes panel", group: "View" as const, words: "palette sidebar", run: () => togglePanel("palette") },
+          { id: "toggle-details", label: hidden.properties ? "Show the details panel" : "Hide the details panel", group: "View" as const, words: "properties", run: () => togglePanel("properties") },
+        ]
+      : []),
+  ]);
+
 
   // Something on the canvas (the note badge) asked for the details panel: open its drawer or expand it,
   // then focus the field it named once the panel has rendered.
@@ -189,14 +207,25 @@ export default function EditorApp() {
     function handleKeyDown(event: KeyboardEvent) {
       // Presenting: the keys move between tabs and leave; nothing else (it's read-only, and the editor is hidden).
       if (usePresentation.getState().presenting) {
-        const move: Record<string, Parameters<typeof presentTab>[0]> = {
-          ArrowRight: 1, ArrowDown: 1, PageDown: 1, " ": 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1, Home: "first", End: "last",
-        };
+        // Forward and back go a connection at a time when presenting flow by flow, else a tab at a time.
+        const step: Record<string, 1 | -1> = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, " ": 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1, Backspace: -1 };
+        const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+        // Keys pressed on the presentation bar's own buttons do what the button says.
+        const onButton = !!(event.target as HTMLElement | null)?.closest?.("button");
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") void saveDiagramToFile();
         else if (event.key === "Escape" || event.key === "F5") stopPresenting();
-        else if (event.key in move && !event.metaKey && !event.ctrlKey && !event.altKey) presentTab(move[event.key]);
+        else if (plain && (event.key === "Home" || event.key === "End")) presentTab(event.key === "Home" ? "first" : "last");
+        else if (plain && event.key.toLowerCase() === "f" && !event.shiftKey) setPresentingFlow(!usePresentation.getState().flow);
+        else if (plain && event.key in step && !(onButton && (event.key === " " || event.key === "Enter"))) presentStep(step[event.key]);
         else return;
         event.preventDefault();
+        return;
+      }
+      // The command palette, from anywhere but another dialog (a text field too: Ctrl/⌘+K types nothing there).
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+        if ((event.target as HTMLElement | null)?.closest?.("[role='dialog'], [role='alertdialog']")) return;
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
         return;
       }
       // F5 presents, as in Visio, instead of reloading the page (which would lose unsaved work).
@@ -404,6 +433,36 @@ export default function EditorApp() {
     return () => clearTimeout(timeout);
   }, [opened, recoveryOn, dirty, diagram]);
 
+  // A file dropped anywhere in the editor is imported as new tabs, never opened by the browser in place of the
+  // editor (which would lose what isn't saved). Dragging from the palette carries no files, so is left alone.
+  useEffect(() => {
+    if (!opened) return;
+    const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
+    function handleDragOver(event: DragEvent) {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = readOnlyRef.current ? "none" : "copy";
+    }
+    function handleDrop(event: DragEvent) {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      const file = event.dataTransfer?.files[0];
+      // With a dialog open (a notice, or Import itself), a drop shouldn't change the diagram behind it.
+      if (!file || document.querySelector('[aria-modal="true"]')) return;
+      if (readOnlyRef.current) {
+        toast.info("Switch to editing to import", { description: "Files can't be added while viewing or presenting." });
+        return;
+      }
+      void importDroppedFile(file);
+    }
+    window.addEventListener("dragover", handleDragOver);
+    window.addEventListener("drop", handleDrop);
+    return () => {
+      window.removeEventListener("dragover", handleDragOver);
+      window.removeEventListener("drop", handleDrop);
+    };
+  }, [opened]);
+
   // Closing or reloading the tab would lose whatever isn't in a file yet: the browser asks first. If the person
   // goes ahead, the recovery copy (when on) is brought up to date that moment; without one, the start page is told
   // the changes are gone, so it can say so.
@@ -565,6 +624,7 @@ export default function EditorApp() {
         </main>
       </div>
       {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
+      {paletteOpen && <CommandPalette readOnly={readOnly} onClose={() => setPaletteOpen(false)} />}
       {searchOpen && <SearchDialog replacing={searchOpen === "replace"} canReplace={!readOnly} onClose={() => setSearchOpen(false)} />}
       <DeleteContainerDialog />
       </ReadOnlyContext.Provider>

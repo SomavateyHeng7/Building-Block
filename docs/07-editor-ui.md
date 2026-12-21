@@ -43,6 +43,7 @@ Responsibilities, top to bottom:
 | --- | --- | --- |
 | Ctrl/⌘+S | Save (works even while typing in a field) | EditorApp |
 | Ctrl/⌘+Shift+S | Save as | EditorApp |
+| Ctrl/⌘+K | Command palette (`CommandPalette`); works in text fields and view mode, not in other dialogs | EditorApp |
 | Ctrl/⌘+F | Find (`SearchDialog`); works in view mode too | EditorApp |
 | B | Add a component (inside the selected container, or the selected component's container) | EditorApp |
 | C | Add a container | EditorApp |
@@ -67,7 +68,7 @@ Responsibilities, top to bottom:
 | Shift+Enter while renaming a component | A new line in its name (`whitespace-pre-line` on the box; Enter finishes; `tidyName` drops blank lines) | BlockNode, PropertiesPanel |
 | Ctrl/⌘ + / −, Ctrl/⌘+0 | Zoom in, out, to 100% (instead of the browser zooming the page) | `ZoomKeys` in Canvas |
 | Shift+1 / Shift+2 | Fit everything / fit the selection | `ZoomKeys` in Canvas |
-| F5 | Present (see [presentation mode](#presentation-mode--sharedpresentationts-presentbartsx)); in a presentation, the arrow keys, Page Up/Down, Space, Home and End move between tabs, and Esc or F5 stop | EditorApp |
+| F5 | Present (see [presentation mode](#presentation-mode--sharedpresentationts-presentbartsx)); in a presentation, the arrow keys, Page Up/Down, Space and Enter move on (a step at a time when presenting flow by flow, F to switch), Home and End go to the first and last tab, and Esc or F5 stop | EditorApp |
 | ? | Show/hide the shortcuts list | EditorApp |
 | ←/→, Home/End on a focused tab | Move between tabs | SectionTabs |
 
@@ -239,6 +240,77 @@ Esc gives focus back, closed by pressing elsewhere, the wheel, resizing or leavi
 **Empty state:** an empty view shows a card with **Container** and **Component** buttons (adding at the centre of
 what's on screen), a hint about C/B/? on devices with a mouse, and, inside an internal design, "What is *X* made of?".
 
+### Lock, layers, grid, rulers and guides
+
+- **Lock** (details panel, or the box menu's Lock / Unlock): a locked shape shows a lock badge on hover, has no
+  resize handles, and can't be dragged, nudged, resized, rotated, tidied or deleted; pressing Delete says so. A
+  shape on a locked layer is locked the same way. `isLocked` / `lockedIds` in `features/layers.ts`.
+- **Layers** are the diagram's, for every tab. Hiding one hides its shapes and the lines to them on the canvas and
+  in pictures; they can't be selected or snapped to while hidden.
+- **Grid** (Dots, Lines or Off, 8–48 px) and **Snap to grid**: a moved or dropped box's top-left goes to the grid
+  where no box or guide is close enough. Alt moves freely. Kept per device (`shared/canvasPrefs.ts`).
+- **Rulers** (`canvas/Rulers.tsx`) along the top and left, in canvas pixels. Drag from the top ruler for a
+  horizontal guide, from the left one for a vertical guide. A guide can be dragged, and is removed by dropping it
+  on its ruler or double-clicking it. Boxes snap to a guide before a farther box. Guides are saved with the tab.
+- **Tidy**: the canvas menu's Tidy left to right / top to bottom lays out the whole tab; with several boxes
+  selected, the box menu and the details panel tidy only those, keeping them where they were.
+- A tapped palette item goes to the middle of the view, or the nearest free spot (`freeSpot` in `guides.ts`).
+
+### Command palette — `dialogs/CommandPalette.tsx`, `shared/commands.ts`
+
+**Ctrl/⌘+K** anywhere in the editor but another dialog (a text field too). Type part of a command, its group or a
+word it's known by ("download" finds Export), or the start of each word ("tid lef"), or initials ("tlr"); a tab's or
+component's name goes to it (Find's search, `searchDiagram`). ↑ ↓ move (wrapping), Enter runs, Esc closes. With
+nothing typed, commands are grouped (File, Edit, Insert, Arrange, View, Present, Help). In view mode and while
+presenting, commands that change the diagram aren't offered.
+
+Commands come from the parts of the editor that own them, registered while they're on screen
+(`useRegisterCommands(source, commands)`): the toolbar (file, export, import, history, theme), the tab bar (Check,
+Compare), the palette (add each shape), the zoom bar (zoom, fit), the shell (find, replace, present, shortcuts,
+panels). The palette adds the store's own (undo, tidy, thorough layout, number in flow order, grid, rulers,
+technology, and for a selection: duplicate, delete, lock, group, tidy it, show it on another tab). So a command runs
+the button's own code, and isn't offered when its button isn't there.
+
+### One component, many views — `features/linkedViews.ts`
+
+A component's **Show on another tab** (details panel, also for several, and in the command palette) puts a linked
+copy on another architecture tab, beside what's there, with the connections between the copied components. From an
+internal design, the same tab counts as another view. A copy the tab already shows isn't added twice. Linked copies
+share their name, category, icon and details everywhere (`ref`, see [data model](04-data-model-and-file-format.md));
+each keeps its own place, size, look, layer and lock. A purple badge with a link and the number of views marks them
+(left out of pictures), and the details panel lists the other views (click to go) with **Unlink this copy**.
+
+### Architecture rules — `features/rules.ts`, `dialogs/RulesSection.tsx`
+
+Under **Check before you share**, **Your rules**: add a rule by kind (Mustn't connect, Must have a detail, Allowed
+protocols, At most N connections), say which components it's about (any, a category, a container by name at any
+depth, a layer, or technology words), and optionally give it a name. Each shows "Broken in N places" or "Kept
+everywhere"; breaks are listed by rule at the top of Check, and click through to the line or component. Rules count
+towards the Check badge, which turns amber while one is broken. A two-way or arrowless connection counts both ways
+for Mustn't connect. A connection with no protocol is Check's own hint, not an Allowed protocols break.
+
+### Thorough layout — `layout/elkLayout.ts`, `shared/thoroughLayout.ts`
+
+The Diagram panel's **Thorough layout**, the canvas menu and the command palette (left to right or top to bottom)
+lay the whole view out with ELK's layered algorithm: every box at once, across containers, keeping the order people
+had where the flow doesn't decide; dashed connections don't decide the order. Components keep their sizes;
+containers wrap their contents; connections are re-attached facing each other. ELK (`elkjs`, about 1.4 MB) loads the
+first time it's used. It runs asynchronously; if the view changes meanwhile nothing moves and a message says so. One
+undo step; locked shapes stay put. Tidy stays the quick, predictable choice.
+
+### Fields, CSV and alt text
+
+- **Fields** are the diagram's own details (Cost, Version, SLA…): add one on a component or a selection, then
+  rename or remove it in the Diagram panel. They're searched by Find and added as columns to the component CSV
+  and the solution document.
+- **Fill from CSV…** reads a spreadsheet (comma or semicolon) with a Name column (or Component, Label, Title), and
+  optional Section and Part of columns to tell repeated names apart. Technology, Owner, Description, Notes, Link and
+  Alt text columns fill those details; any other column becomes a field. Empty cells change nothing. A toast says
+  how many were filled and which names matched nothing. The Download CSV file comes back in unchanged.
+- **Alt text** for a shape is read by screen readers on the canvas and listed in the solution document; for a tab
+  it goes into the SVG (`<title>`/`<desc>`), PDF (subject), web page and document exports. Write it for me drafts it
+  from the tab's or shape's contents and connections (`features/altText.ts`).
+
 ### `flowAdapter.ts`
 
 - `toFlowNodes` lists **containers first**: React Flow requires parents before their children.
@@ -386,9 +458,56 @@ in view mode too. *Write Mermaid code* on an empty tab shows it and puts the cur
 
 ## Import — `ImportDialog.tsx`
 
-From **Import from draw.io or Mermaid** on the start page (opens a new diagram; dropping a `.drawio`, `.xml`,
-`.mmd` or `.md` file there does the same) or **File › Import draw.io or Mermaid…** in the editor (adds tabs to the
-open diagram, one undo step). Choose a file or paste text. A toast says what came in and lists anything simplified.
+From **Import from Visio, draw.io or Mermaid** on the start page (opens a new diagram; dropping a `.vsdx`, `.vsdm`,
+`.vstx`, `.drawio`, `.xml`, `.mmd`, `.md`, `.tf` or `.csv` file there does the same) or **File › Import Visio, draw.io or Mermaid…** in the
+editor (adds tabs to the open diagram, one undo step). Dropping such a file anywhere on the editor does the same as the
+editor's Import (`importAsTabs.ts`); a file the importer doesn't read gets a note, a drop while a dialog is open or
+while viewing does nothing, and no drop ever makes the browser open the file in place of the editor. Choose a file or
+paste text. A toast says what came in and lists anything simplified. An import bigger than a diagram may be (pages,
+shapes or connections) is refused with the limits; Visio's older `.vsd`/`.vdx` files and stencils (`.vssx`) are
+refused with what to do instead.
+**Visio** (`importVisio.ts`): each foreground page becomes a tab, read in the browser from the `.vsdx` zip. Shapes
+take their master's cells, text and Shape Data, and what neither sets from the document's styles (a "None" style
+makes a text box). A fill Visio marks "Themed" is worked out from the page's theme (`visioTheme.ts`, after draw.io's
+Visio import): the shape's quick style colour (dark, light, accent 1–6, or the page variant's colour), painted with
+the theme's fill style for its quick style (tints and shades applied; a gradient as its first colour). A page naming
+no theme the file has, or a drawing with none, is white, as Visio shows it. Themed line colours aren't worked out:
+they get the app's default. Visio's colour numbers 0–23 are read. Line ends (`BeginArrow`/`EndArrow`, 0–45) become
+the matching marks (filled or open arrow, hollow triangle, circle, filled or hollow diamond, crow's feet; sizes and
+notches as the nearest), plain arrows staying `direction`/`arrowhead`. Text fields (dates, Shape Data shown in text) keep their value.
+Shape Data never filled in (`F="No Formula"`) and hidden rows (`Invisible`, a stencil's own bookkeeping) are left out;
+Booleans read TRUE/FALSE. A shape with no text is named after its master when that says what it is ("Server",
+"Firewall"), not when it's only a geometric or flowchart shape; containers (by master or Visio's container mark) take the shapes
+inside them; a group of named shapes is opened up, otherwise it comes in as one shape; text-only shapes become text
+boxes; glued connectors become connections (arrows, dashes, colour, weight and straight/curved/right-angle routing
+kept), including ones glued to a container's heading or frame. An end glued to nothing that lies on (or within 8 px
+of) a shape joins the smallest such shape, as tools that don't glue (Lucidchart, older drawings) leave them; other
+lines are free lines. Pictures and embedded objects are left out unless named, holding Shape Data or glued to (then a
+"Picture" box keeps the links). Fill colours become "Imported #…" legend categories; Shape Data becomes Technology,
+Owner, Description, Notes and Link where the name says so, and fields otherwise; Visio's layers and move locks are
+kept (its own "Connector" layer isn't). The import notes list what was simplified.
+**Mermaid flowcharts** (`importMermaidFlowchart.ts`): `flowchart`/`graph` with a direction, node shapes (box,
+rounded, stadium, database, subroutine, hexagon, parallelogram, diamond, circle, and Mermaid 11's `A@{ shape: … }`),
+links (`-->`, `---`, `-.->`, `==>`, `<-->`, `-->|text|`, `-- text -->`, chains and `&`), and subgraphs as containers
+(a node named inside a subgraph goes in it). Styling lines are skipped with a note. With decisions, start/end, data,
+document or subroutine shapes it's a flowchart (plain boxes become process steps); otherwise plain components, a
+database becoming a component with the database icon.
+
+**Terraform** (`importTerraform.ts`, `.tf` or pasted): resources and modules become components, named by their `name`
+(or `function_name`, `bucket`…) where plain, with the service as technology and icon (Lambda, SQS, RDS, Cloud Run,
+Cosmos DB…) and the provider as category; a resource referring to another (`aws_sqs_queue.jobs.arn`, in
+interpolations and heredocs too, not in plain text or comments) is connected to it; VPCs and virtual networks are
+containers holding what's placed in them through a subnet or security group. Configuring resources (IAM, policies,
+attachments, rules, routes, subnets…) are left out, but one joining two components (an event source mapping) becomes
+a connection between them. Data sources are left out. Nothing is run.
+
+**CSV** (`importCsv.ts`): a component list (a Name column; Type, Container, Category, Icon, the details and any other
+columns as fields) or a connection list (From and To; Direction, Line, What flows, Protocol, Description). The
+Component list and Connection list exports come back as they went out. A Section (or Tab) column makes tabs; rows of
+internal designs ("Part of") are left out.
+
+These three have no positions, so they're drawn by `sectionFromGraph` (`importGraph.ts`) and laid out by Tidy.
+
 After a draw.io import, containers whose components overlap are re-arranged in a grid (`tidyOverlappingContainers` in
 `layout.ts`) and the import notes say how many; containers that are already tidy keep draw.io's positions.
 See the [decision log](17-decision-log.md#import-drawio-for-architecture-mermaid-for-sequences).
@@ -519,12 +638,12 @@ panel is showing (`PanelTitle`'s `action`).
 | Selection | Panel | Contents |
 | --- | --- | --- |
 | A connection | **Connection** | From → To (click to select either end), What flows, Protocol, Description, Arrows (one way / both / none), Line (solid / dashed), **Colour and thickness** (colour picker, Thin / Normal / Thick / Heavy), **Arrowheads** (filled / open), **Line ends** (start and end marks, see [line ends](#line-ends--lineendsts)), Reverse, Delete. With several lines selected, arrows, route, sides, line, colour, thickness and arrowheads change them all (`updateConnections`, one undo step); the text fields are the line clicked. |
-| Several nodes | **N items selected** | Align (6), Distribute & size (4), Color all, then with two or more components **Technology, Owner, Shape and Icon for all of them** (`updateComponents`: a field shows the shared value, or says "Mixed"; what's set goes to every selected component, other boxes untouched), Text, Outline and Rotate for all the components, Grouping (Group in container; Ungroup when a container is involved), Duplicate, Delete all |
-| Nothing (on a tab) | **Diagram** | Show technology and Show step numbers switches, **Flow** (Number in flow order, Tidy left to right, Tidy top to bottom; tidy is one undo step and refits the view), **On this canvas** (counts, and categories that select their items), Fit all containers (if any are nested), a how-to hint |
+| Several nodes | **N items selected** | Align (6), Distribute & size (4), Color all, then with two or more components **Technology, Owner, Shape and Icon for all of them** (`updateComponents`: a field shows the shared value, or says "Mixed"; what's set goes to every selected component, other boxes untouched), Text, Outline and Rotate for all the components, Grouping (Group in container; Ungroup when a container is involved), **Fields**, **Layer** and **Lock all** for every selected shape, **Layout** (Tidy left to right / top to bottom: lays the selected boxes out again where they are, as long as they share a container), Duplicate, Delete all |
+| Nothing (on a tab) | **Diagram** | Show technology and Show step numbers switches, **Flow** (Number in flow order, Tidy left to right, Tidy top to bottom; tidy is one undo step and refits the view), **On this canvas** (counts, and categories that select their items), Fit all containers (if any are nested), **Alt text for this tab** (with Write it for me), **Grid and rulers** (Dots / Lines / Off, size, Snap to grid, Rulers, Clear guides), **Layers** (add; per layer rename, count, hide, lock, remove), **Fields** (rename, remove, Fill from CSV…, Download CSV), a how-to hint |
 | A free line | **Line** | Caption, Line ends (start, end), Line (solid / dashed), Colour and thickness, Comments, Delete |
 | A text box | **Text box** (or **Legend box**) | Text (a legend box's Title), Shows (legend box: categories used here, or every one), Size (10–48 px), Bold, Align, Position & size, Comments, Delete |
 | Nothing (in an internal design) | **Internal design** | The component it belongs to, its technology and description, **its connections at L1** (click to go to the neighbour; ✓ when drawn here), Add L1 neighbours as context, Back, then the same as on a tab |
-| One node | **Component** / **Container** | "In *container*" link, Label (blank → default on blur), **Position & size** (X, Y, W, H in whole px, relative to the container for a component in one; arrow keys step 1, Shift 10; `setNodeGeometry` grows the container to keep it inside), Color (legend swatches), **Shape** (components: the seven flowchart shapes and eight basic shapes), **Text**, **Outline** and **Rotate** (components), Icon (components only: None plus the built-in set), Technology (components only), Owner, Description, Notes (grows with the text; + Assumption / Risk / Open question / Decision starters), then: Connections (list + "Connect to…" picker, with Components and Containers groups; containers have it too) and **Internal design (L2)** for components on a tab; Header, Outline and Layout (Tidy, Fit, Ungroup) for containers; Group in container (components not in one); Delete |
+| One node | **Component** / **Container** | "In *container*" link, Label (blank → default on blur), **Position & size** (X, Y, W, H in whole px, relative to the container for a component in one; arrow keys step 1, Shift 10; `setNodeGeometry` grows the container to keep it inside), Color (legend swatches), **Shape** (components: the seven flowchart shapes and eight basic shapes), **Text**, **Outline** and **Rotate** (components), Icon (components only: None plus the built-in set), Technology (components only), Owner, Description, Notes (grows with the text; + Assumption / Risk / Open question / Decision starters), then: Connections (list + "Connect to…" picker, with Components and Containers groups; containers have it too) and **Internal design (L2)** for components on a tab; Header, Outline and Layout (Tidy, Fit, Ungroup) for containers; Group in container (components not in one); **Fields**, **Alt text** (Write it for me), **Layer** and **Lock**; Delete. Free lines and text boxes have Layer and Lock too. |
 
 **Why "Connect to…" exists as well as dragging:** dragging between small handles is hard on touch screens and for
 keyboard users. The picker suggests sensible sides with `suggestConnectionSides` (the sides facing each other).
@@ -556,6 +675,13 @@ and every tab is fitted whole, again when the screen size changes: a canvas by i
 a sequence sheet by its zoom, up to 2× (`SequenceCanvas.tsx`; the zoom chosen before comes back afterwards). ← → ↑ ↓, Page Up / Down, Space, Home and End move between tabs (navigation, not edits); a faint bar at the
 bottom (a little stronger, with an outline, in dark mode) shows the tab and its number, back, next and Exit. Esc, F5 again, Exit or leaving full screen stops it.
 Ctrl/⌘+S still saves. Screen state only: nothing in the file changes.
+
+**Flow by flow** (the bar's button, or F): each tab starts whole, then → (Space, Enter, Page Down) shows the next
+connection in the flow's order, highlighted in blue with the two components it joins; connections still to come, and
+components the flow hasn't reached, fade. ← goes back a step. After the last step the next key goes to the next tab;
+coming back into a tab shows its flow complete. The order is the connections' step numbers if every one has one
+(Number in flow order, or typed), otherwise the order the flow reaches them (`flowSteps` in `presentation.ts`, using
+`numberInFlowOrder`). The bar names the step: "Step 2 of 8: Web → API: Orders (REST)".
 
 ## `LegendPanel.tsx` — categories
 

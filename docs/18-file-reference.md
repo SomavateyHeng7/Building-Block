@@ -98,7 +98,17 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `canvas/Canvas.tsx` | React Flow canvas: changes → store, drops, connections, snapping drags and resizes to other boxes, 1 px nudges, the draw.io grid, empty state |
 | `canvas/PixelGuides.tsx` | Alignment guides, px gaps and the position/size readout while dragging or resizing; Alt + hover measuring (`useGuides`) |
 | `canvas/flowchartView.ts` | `useIsFlowchart`: whether the view on screen has flowchart shapes (so its shapes show quick-add arrows) |
-| `Sidebar.tsx` | Palette: drag or tap to add containers, text boxes, components and flowchart shapes; `ShapeIcon` |
+| `Sidebar.tsx` | Palette: drag or tap to add containers, text boxes, components and flowchart shapes (a tapped one goes to a free spot); `ShapeIcon` |
+| `dialogs/CommandPalette.tsx` | Ctrl/⌘+K: run any command, or go to a tab or component by name |
+| `dialogs/RulesSection.tsx` | The team's architecture rules, under Check before you share |
+| `shared/importAsTabs.ts` | Adds an import to the open diagram as tabs (toolbar Import, and a file dropped on the editor) |
+| `shared/commands.ts` | The command registry (`useRegisterCommands`) and the palette's matching |
+| `shared/thoroughLayout.ts` | Runs the ELK layout from the panel, menu or palette, one at a time |
+| `canvas/Rulers.tsx` | Top and left rulers, and the guides dragged out of them (moved, removed by dropping on a ruler or double-clicking) |
+| `shared/canvasPrefs.ts` | Grid look and size, snap to grid and rulers, kept per device |
+| `panels/panelParts.tsx` | Shared panel styles and `SwitchRow` |
+| `panels/ShapeSettings.tsx` | Lock switch, layer picker, alt text and fields for the selected shapes |
+| `panels/DiagramSettings.tsx` | Grid and rulers, layers, the diagram's fields (CSV in and out) and the tab's alt text |
 | `panels/PropertiesPanel.tsx` | Details for the selection (component, container, text box, connection, several, diagram, internal design): X/Y/W/H, shape, look |
 | `panels/LegendPanel.tsx` | Legend categories: colour, name, usage, add, remove |
 | `panels/ColorPicker.tsx` | Named palette popover with custom colours |
@@ -130,6 +140,11 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/persistence/file.ts` | File store, open/save/autosave support, dirty tracking, downloads, file names ([files](06-files-saving-and-unsaved-changes.md)) |
 | `diagram/validate.ts` | Parsing and repairing files |
 | `diagram/factory.ts` | Ids, blank diagrams and tabs, default labels |
+| `diagram/features/rules.ts` | Architecture rules: matching components, checking a canvas, saying a rule in words |
+| `diagram/features/linkedViews.ts` | One component in many views: where each is shown, keeping copies the same, unlinking |
+| `diagram/features/layers.ts` | Layers and locks: what's locked, what's hidden (by layer or a hidden container), counts |
+| `diagram/features/fields.ts` | The diagram's own fields; reading a CSV and filling details and fields from it by name |
+| `diagram/features/altText.ts` | Alt text suggested for a tab or a shape from what it holds and connects to |
 | `diagram/features/customIcons.ts` | The diagram's own icons: reading them from a file, turning an upload into a small PNG, and naming any icon |
 | `diagram/features/defaultLegend.ts` | The default legend |
 | `diagram/palette.ts` | Named colours, colour names, next colour, parsing colour codes, readable text colour |
@@ -138,7 +153,8 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/freeLine.ts` | Free lines: a box from two ends and back, and keeping a line level, upright or at 45° |
 | `diagram/features/replace.ts` | Find and replace across tabs, internal designs and sequence steps |
 | `diagram/features/formatPainter.ts` | Copying a box's or line's look and pasting it onto others |
-| `diagram/layout/guides.ts` | Pixel guides: snapping moves and resizes to other boxes (including same width/height), alignment lines, gaps to neighbours, distances between two boxes |
+| `diagram/layout/elkLayout.ts` | The thorough layout: ELK's layered algorithm across containers, loaded on first use |
+| `diagram/layout/guides.ts` | Pixel guides: snapping moves and resizes to other boxes (including same width/height), to ruler guides and the grid, alignment lines, gaps to neighbours, distances between two boxes; `freeSpot` |
 | `diagram/features/levelTools.ts` | L0 landscape summary, L1 connection suggestions, protocol chips, last protocol and async protocols, L2 neighbours and "Connected at L1" context |
 | `diagram/layout/layout.ts` | Nesting, insets, minimum sizes, arrange, tidy, fit, nudge, re-parenting ([layout](08-layout-and-containers.md)) |
 | `diagram/layout/avoid.ts` | Routing a line around the components in its way (grid search), and testing a path against boxes |
@@ -152,7 +168,15 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/features/compare.ts` | Comparing two tabs by name; change counts and the change-list CSV rows |
 | `diagram/legacy.ts` | Finds, downloads and removes diagrams left by earlier versions |
 | `diagram/sequence/sequence.ts` | Sequence diagrams: editing helpers (pure), frames (`frameOf`, `balanceSteps`, `wrapSteps`), `splitCaption`, and `layoutSequence` (frames and activation bars included) |
-| `diagram/import/importFile.ts` | Import entry point: picks draw.io or Mermaid, checks the result with `parseDiagram` |
+| `diagram/import/importFile.ts` | Import entry point: picks Visio, draw.io, Terraform, CSV or Mermaid, checks the result with `parseDiagram` |
+| `diagram/import/importVisio.ts` | Visio `.vsdx` pages to tabs: masters and styles, containers, groups, glued (or touching) connectors and their line ends, Shape Data, layers, locks |
+| `diagram/import/visioTheme.ts` | A Visio theme read for themed fills: colour scheme, variants, fill styles, tints and shades |
+| `diagram/import/importGraph.ts` | Boxes and links (from importers with no drawing) to a tidied tab |
+| `diagram/import/importMermaidFlowchart.ts` | Mermaid `flowchart` / `graph` to boxes, links and subgraphs |
+| `diagram/import/importTerraform.ts` | Terraform resources, modules and references to components and connections |
+| `diagram/import/importCsv.ts` | Component and connection lists (CSV) to tabs |
+| `diagram/import/zip.ts` | Reading a zip in the browser (stored or deflated entries, with a size limit) |
+| `diagram/import/mergeImport.ts` | Merging an import's layers and fields into the open diagram by name |
 | `diagram/features/hints.ts` | "Check before you share": unconnected components, connections without a protocol, components without an owner (flowcharts: only unconnected steps) |
 | `diagram/import/importDrawio.ts` | draw.io (.drawio/.xml, compressed or not) → architecture tabs |
 | `diagram/import/importMermaid.ts` | Mermaid `sequenceDiagram` → a sequence (frames, activations); `tokenizeMermaidLine` for highlighting; `ImportError` |

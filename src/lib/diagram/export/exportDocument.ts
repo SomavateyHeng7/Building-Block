@@ -52,9 +52,11 @@ function componentTable(diagram: Diagram, allNodes: DiagramNode[]): string[] {
   if (!nodes.length) return [];
   const categories = new Map(diagram.legend.map((entry) => [entry.key, entry.label]));
   const name = (id: string | undefined) => nodes.find((node) => node.id === id)?.data.label ?? "";
+  // The diagram's own fields get a column each, when anything here has a value for them.
+  const fields = (diagram.fields ?? []).filter((field) => nodes.some((node) => node.data.fields?.[field]));
   return [
     ...table(
-      ["Name", "Type", "In", "Category", "Technology", "Owner", "Description", "Link"],
+      ["Name", "Type", "In", "Category", "Technology", "Owner", "Description", "Link", ...fields.map(cell)],
       nodes.map((node) => [
         cell(node.data.label),
         node.type === "container" ? "Container" : cell(node.data.kind === "block" ? (iconLabel(node.data.icon, diagram.icons) || "Component") : "Component"),
@@ -64,9 +66,11 @@ function componentTable(diagram: Diagram, allNodes: DiagramNode[]): string[] {
         cell(node.data.owner),
         cell(node.data.description),
         link(node.data.link),
+        ...fields.map((field) => cell(node.data.fields?.[field])),
       ]),
     ),
     ...notesList(nodes),
+    ...altList(nodes),
   ];
 }
 
@@ -75,6 +79,13 @@ function notesList(nodes: DiagramNode[]): string[] {
   const withNotes = nodes.filter((node) => node.data.notes);
   if (!withNotes.length) return [];
   return ["**Notes**", "", ...withNotes.map((node) => `- **${cell(node.data.label)}:** ${cell(node.data.notes)}`), ""];
+}
+
+/** Alt text, like notes, goes under the table. */
+function altList(nodes: DiagramNode[]): string[] {
+  const described = nodes.filter((node) => node.data.alt);
+  if (!described.length) return [];
+  return ["**Alt text**", "", ...described.map((node) => `- **${cell(node.data.label)}:** ${cell(node.data.alt)}`), ""];
 }
 
 function connectionTable(nodes: DiagramNode[], edges: DiagramEdge[]): string[] {
@@ -107,7 +118,8 @@ export function solutionDocument(diagram: Diagram, { images, date }: DocumentOpt
   for (const section of diagram.sections) {
     lines.push(`## ${cell(section.name)}`, "");
     const picture = images?.get(section.id);
-    if (picture) lines.push(`![${cell(section.name)}](${target(encodeURI(picture))})`, "");
+    if (picture) lines.push(`![${cell(section.alt ? `${section.name}: ${section.alt}` : section.name).replace(/<br>/g, " ")}](${target(encodeURI(picture))})`, "");
+    if (section.alt) lines.push(`_${cell(section.alt)}_`, "");
 
     if (section.sequence) {
       lines.push("```mermaid", toMermaidSequence(section.sequence, section.name).trimEnd(), "```", "");

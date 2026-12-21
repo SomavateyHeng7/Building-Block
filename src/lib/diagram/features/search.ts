@@ -105,6 +105,8 @@ function buildIndex(diagram: Diagram): Entry[] {
           ...field("Icon", icon),
           ...field("Description", node.data.description),
           ...field("Notes", node.data.notes),
+          ...field("Alt text", node.data.alt),
+          ...(diagram.fields ?? []).flatMap((name) => field(name, node.data.fields?.[name])),
         ],
       });
     }

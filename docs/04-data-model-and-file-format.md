@@ -59,6 +59,9 @@ classDiagram
 | `checkpoints` | `{ id, name, createdAt, snapshot }`, oldest first, at most 20. `snapshot` is `{ name, legend, sections, branding? }`, read with the same checks as an opened file. | Optional, no version bump. Version history without a server. Each one is a full copy, so files grow; the history dialog shows how much each adds. Restoring replaces name, legend, tabs and branding; comments and other checkpoints stay. |
 | `icons` | `[{ key, label, image }]`, at most 60: icons added for this diagram. `key` is `custom-…`; `image` is a **PNG** data address (at most 60,000 characters; the editor draws every upload, PNG, JPEG, WebP or SVG, into a 48 px PNG). A component's `icon` may name one. | Optional, no version bump. Kept in the file like the logo, and PNG only for the same reason: an uploaded SVG is drawn onto a canvas and never stored, so a file can't carry script. Invalid icons are dropped with a note, and so is a component's `icon` naming one that isn't there. |
 | `branding` | `logo`: a PNG, JPEG or WebP **data address** (at most 400,000 characters; the editor scales logos down to about 96 px tall); `color`: `#rrggbb`. Added to the title bar of exported pictures, PDF pages and the viewer. | Optional, so no `schemaVersion` bump. Kept in the diagram file because the app stores nothing itself. SVG logos and web addresses are refused so a file can't smuggle script or make the export fetch anything. An invalid value is dropped with a note. |
+| `layers` | `[{ id, name, hidden?, locked? }]`, at most 20, names at most 40 characters: the diagram's layers, shared by every tab and internal design. A shape names one with `layer`. A hidden layer's shapes (and the lines to them) aren't drawn or exported as pictures; a locked layer's shapes can't be moved, resized or deleted. | Optional, no version bump. A layer named twice, or with no name, is dropped; so is a shape's `layer` naming one that isn't there. |
+| `fields` | Names of the diagram's own fields (Cost, Version…), at most 30, each at most 40 characters, in the order the details panel shows them. A component's `data.fields` holds the values. | Optional. Values for a field the diagram doesn't list are dropped on open. |
+| `rules` | The team's architecture rules, at most 50, checked by Check before you share: `{ id, name?, kind, … }` where `kind` is `forbid-connection` (`from`, `to`), `require-detail` (`match`, `detail`: `owner`, `technology`, `description`, `link` or `field:Name`), `allowed-protocols` (`match`, `protocols`, at most 20) or `max-connections` (`match`, `max`, 0–999). A match is `{ by: "any" | "category" | "container" | "layer" | "technology", value? }`. | Optional, no version bump. Rules that can't be read are left out with a note. Kept in the file so a team checks against the same rules. |
 | `createdAt`, `updatedAt` | ISO timestamps. `updatedAt` changes on every edit (`touch()` in the store). | Informational. |
 
 ### `LegendEntry`
@@ -72,6 +75,10 @@ form.
 
 `nodes` holds containers and components in one array; `edges` holds connections. `edges` is optional because
 files from before connections existed don't have it.
+
+`guides` is `{ x?: number[], y?: number[] }`: the ruler guides drawn on the tab (at most 50 each way, whole
+pixels), which boxes snap to. `alt` is the tab's alt text, used in picture, PDF, web page and document exports. An
+internal design (`ComponentDetail`) can have its own `guides`, but not `alt`.
 
 `kind` says what the tab holds: absent (or `"architecture"`) for boxes and connections, or `"sequence"` for a
 sequence diagram. A sequence tab keeps `nodes: []` and its content in `sequence`, so code that walks nodes needs
@@ -116,6 +123,8 @@ always reads top to bottom and never needs tidying.
 | `size` | Width and height in canvas pixels, whole pixels, at least `MIN_NODE_SIZE` for the type (`layout.ts`). |
 | `parentId` | The container a component sits in. Only components have one, and only containers can be parents. |
 | `zIndex` | Optional stacking order. |
+| `locked` | `true` when the shape can't be moved, resized or deleted (its own lock; its layer can lock it too). |
+| `layer` | The id of one of the diagram's `layers`, or absent for none. One layer a shape. |
 | `data` | `ContainerNodeData`, `BlockNodeData` or `TextNodeData`, told apart by `data.kind`. |
 
 **Why `data.kind` as well as `type`:** TypeScript narrows unions by a field *inside* the object; `node.data.kind`
@@ -123,8 +132,10 @@ lets code that only has `data` (e.g. React Flow node components) know which kind
 
 ### `NodeDetails` (shared by both kinds)
 
-`technology`, `owner`, `description`, `notes`, all optional strings. Blank values are stored as `undefined`
-(the store's `updateNodeDetails` converts them), so they don't appear in saved files.
+`technology`, `owner`, `description`, `notes`, `alt` (alt text, read by screen readers on the canvas and put in the
+solution document), all optional strings. Blank values are stored as `undefined` (the store's `updateNodeDetails`
+converts them), so they don't appear in saved files. `fields` maps the diagram's field names to values (at most 500
+characters each); empty values aren't kept.
 
 ### `ContainerNodeData`
 
@@ -153,6 +164,13 @@ fill), `fontSize` (8–96 px; absent 12), `bold`, `italic`, `outlineColor` (`#rr
 `dashed`; absent is solid, or dashed for a component without a category). `rotation` (`90`, `180` or `270`) turns a
 drawn shape clockwise inside its box; the name stays upright. Rotate Left/Right also swaps the box's width and height
 about its middle, so `size` is the turned box. A box or pill keeps no rotation.
+
+**`ref` (one component, many views):** a component shown on several tabs or internal designs has the same `ref`
+(a short id, letters, digits, `_` and `-`) on every copy. Its name, category, icon, technology, owner, description,
+notes, link and fields are kept the same on all of them: after every edit, `syncLinkedComponents` copies them from the
+copy that changed to the rest. Place, size, shape, look, layer, lock and internal design belong to each copy. Pasted,
+duplicated and Ctrl+dragged copies, a duplicated tab and a version restored as tabs get no `ref`: they're new
+components.
 
 ### `TextNodeData` (a text box)
 

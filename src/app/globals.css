@@ -365,3 +365,55 @@ body.bb-drag-copy .react-flow__node {
 .react-flow__node.bb-free-line { pointer-events: none !important; }
 .react-flow__node.bb-free-line .bb-free-line-hit { pointer-events: all; cursor: move; }
 .react-flow__node.bb-free-line svg path.bb-free-line-hit { pointer-events: stroke; }
+
+/* A locked shape (`DiagramNode.locked`, or on a locked layer) can't be resized, and shows a lock when selected or
+   hovered, so it's clear why it won't move. */
+.react-flow__node.bb-locked .react-flow__resize-control {
+  display: none !important;
+}
+.react-flow__node.bb-locked.selected::after,
+.react-flow__node.bb-locked:hover::after {
+  content: "";
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: #52525b;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E");
+  background-size: 11px 11px;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  z-index: 10;
+}
+.react-flow__node.bb-locked {
+  cursor: default;
+}
+
+/* Presenting flow by flow (`presentStep`): the connection on show and its two ends stand out; what's still to come
+   fades back, captions with their lines. */
+.react-flow__edge.bb-flow-later,
+.bb-caption-layer.bb-flow-later,
+.react-flow__node.bb-flow-later {
+  opacity: 0.15;
+}
+.react-flow__edge,
+.bb-caption-layer,
+.react-flow__node {
+  transition: opacity 0.25s ease;
+}
+.react-flow__node.bb-flow-now > * {
+  box-shadow: 0 0 0 3px #2563eb, 0 0 18px rgb(37 99 235 / 0.45);
+}
+.react-flow__edge.bb-flow-now path {
+  filter: drop-shadow(0 0 4px rgb(37 99 235 / 0.6));
+}
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__edge,
+  .bb-caption-layer,
+  .react-flow__node {
+    transition: none;
+  }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRegisterCommands } from "../shared/commands";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Panel, useReactFlow, useStore } from "@xyflow/react";
 import { useDiagramStore } from "@/lib/diagram/store";
@@ -47,6 +48,14 @@ function ignoreKeysFrom(target: EventTarget | null) {
  */
 export function ZoomKeys() {
   const actions = useZoomActions();
+  const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  useRegisterCommands("zoom", [
+    { id: "zoom-in", label: "Zoom in", group: "View", keys: `${mod}+`, run: actions.zoomIn },
+    { id: "zoom-out", label: "Zoom out", group: "View", keys: `${mod}−`, run: actions.zoomOut },
+    { id: "zoom-100", label: "Actual size (100%)", group: "View", keys: `${mod}0`, words: "zoom reset", run: () => actions.zoomTo(1) },
+    { id: "fit-all", label: "Zoom to fit everything", group: "View", keys: "⇧1", words: "fit view", run: actions.fitAll },
+    { id: "fit-selection", label: "Zoom to the selection", group: "View", keys: "⇧2", words: "fit", run: actions.fitSelection },
+  ]);
   const latest = useRef(actions);
   useEffect(() => {
     latest.current = actions;

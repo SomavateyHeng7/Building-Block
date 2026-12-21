@@ -1,9 +1,13 @@
 "use client";
 
+import { hiddenIds } from "@/lib/diagram/features/layers";
+import { boxOf, freeSpot, snapToGrid } from "@/lib/diagram/layout/guides";
+import { useCanvasPrefs } from "./shared/canvasPrefs";
 import { useReactFlow } from "@xyflow/react";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
-import { nextSlotInContainer } from "@/lib/diagram/layout/layout";
-import { BASIC_SHAPES, SHAPES, type ShapeInfo } from "@/lib/diagram/shapes";
+import { absolutePosition, nextSlotInContainer } from "@/lib/diagram/layout/layout";
+import { ALL_SHAPES, BASIC_SHAPES, SHAPES, type ShapeInfo } from "@/lib/diagram/shapes";
+import { useRegisterCommands } from "./shared/commands";
 import { NEW_LINE_SIZE } from "@/lib/diagram/freeLine";
 import type { BlockColorKey, BlockShape } from "@/lib/diagram/types";
 import { Icon } from "./shared/Icon";
@@ -56,9 +60,30 @@ export default function Sidebar({ className = "", onAdded, onCollapse }: Sidebar
     });
   }
 
-  function tapAddContainer() {
+  /**
+   * Where a tapped item goes: centred on the screen, or the nearest spot close by that's clear of what's already
+   * there (so several taps don't pile items on top of each other), on the grid when snapping to it is on.
+   */
+  function spotFor(size: { width: number; height: number }) {
     const center = canvasCenter();
-    addContainer({ x: center.x - 160, y: center.y - 32 });
+    const { diagram } = useDiagramStore.getState();
+    const nodes = getActiveSection(diagram).nodes;
+    const hidden = hiddenIds(nodes, diagram.layers);
+    // Only what's on the canvas itself: a new box isn't put in a container, so it may go over one's empty space.
+    const boxes = nodes
+      .filter((node) => !hidden.has(node.id) && node.type !== "container")
+      .map((node) => boxOf(absolutePosition(node, nodes), node.size));
+    const prefs = useCanvasPrefs.getState();
+    let preferred = { x: Math.round(center.x - size.width / 2), y: Math.round(center.y - size.height / 2) };
+    if (prefs.snapToGrid) {
+      const grid = snapToGrid(preferred, prefs.gridSize);
+      preferred = { x: preferred.x + grid.dx, y: preferred.y + grid.dy };
+    }
+    return freeSpot(preferred, size, boxes);
+  }
+
+  function tapAddContainer() {
+    addContainer(spotFor({ width: 320, height: 64 }));
     onAdded?.();
   }
 
@@ -71,22 +96,19 @@ export default function Sidebar({ className = "", onAdded, onCollapse }: Sidebar
     if (containerId) {
       addText(nextSlotInContainer(nodes, containerId), undefined, containerId);
     } else {
-      const center = canvasCenter();
-      addText({ x: Math.round(center.x - 80), y: Math.round(center.y - 16) });
+      addText(spotFor({ width: 160, height: 32 }));
     }
     onAdded?.();
   }
 
   /** A legend box, at the middle of the screen (it describes the canvas, so it isn't put in a container). */
   function tapAddLegend() {
-    const center = canvasCenter();
-    useDiagramStore.getState().addLegendBox({ x: Math.round(center.x - 100), y: Math.round(center.y - 30) });
+    useDiagramStore.getState().addLegendBox(spotFor({ width: 200, height: 60 }));
     onAdded?.();
   }
 
   function tapAddLine() {
-    const center = canvasCenter();
-    useDiagramStore.getState().addFreeLine({ x: Math.round(center.x - NEW_LINE_SIZE.width / 2), y: Math.round(center.y - NEW_LINE_SIZE.height / 2) });
+    useDiagramStore.getState().addFreeLine(spotFor(NEW_LINE_SIZE));
     onAdded?.();
   }
 
@@ -98,17 +120,31 @@ export default function Sidebar({ className = "", onAdded, onCollapse }: Sidebar
     if (containerId) {
       addBlock(nextSlotInContainer(nodes, containerId), containerId, colorKey);
     } else {
-      const center = canvasCenter();
-      addBlock({ x: center.x - 70, y: center.y - 28 }, null, colorKey);
+      addBlock(spotFor({ width: 140, height: 56 }), null, colorKey);
     }
     onAdded?.();
   }
 
   function tapAddShape(info: ShapeInfo) {
-    const center = canvasCenter();
-    addBlock({ x: Math.round(center.x - info.size.width / 2), y: Math.round(center.y - info.size.height / 2) }, null, undefined, info.shape);
+    addBlock(spotFor(info.size), null, undefined, info.shape);
     onAdded?.();
   }
+
+  useRegisterCommands("palette", [
+    { id: "add-container", label: "Add a container", group: "Insert", words: "group box", edits: true, run: tapAddContainer },
+    { id: "add-component", label: "Add a component", group: "Insert", words: "block box", edits: true, run: () => tapAddBlock(legend[0]?.key ?? "") },
+    { id: "add-text", label: "Add a text box", group: "Insert", words: "label note", edits: true, run: tapAddText },
+    { id: "add-legend", label: "Add a legend box", group: "Insert", words: "key", edits: true, run: tapAddLegend },
+    { id: "add-line", label: "Add a line", group: "Insert", words: "free line arrow", edits: true, run: tapAddLine },
+    ...ALL_SHAPES.map((info) => ({
+      id: `add-shape-${info.shape}`,
+      label: `Add a ${info.label.toLowerCase()} shape`,
+      group: "Insert" as const,
+      words: "flowchart shape",
+      edits: true,
+      run: () => tapAddShape(info),
+    })),
+  ]);
 
   function itemProps(add: () => void, payload: PaletteDragPayload) {
     return {

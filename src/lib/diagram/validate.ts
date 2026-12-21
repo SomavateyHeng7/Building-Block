@@ -1,4 +1,5 @@
 import { COMPONENT_ICON_KEYS } from "./features/componentIcons";
+import { MAX_RULES, MAX_RULE_CONNECTIONS, MAX_RULE_PROTOCOLS } from "./features/rules";
 import { isCustomIconKey, parseCustomIcons } from "./features/customIcons";
 import { DEFAULT_LEGEND } from "./features/defaultLegend";
 import { createBlankSection, createId } from "./factory";
@@ -8,9 +9,16 @@ import { parseBranding } from "./export/branding";
 import { MAX_CHECKPOINTS, snapshotOf, type Checkpoint } from "./persistence/checkpoints";
 import { MAX_COMMENTS, commentTargets } from "./features/comments";
 import { safeWebAddress } from "./features/webAddress";
+import { MAX_LAYERS, MAX_LAYER_NAME } from "./features/layers";
+import { MAX_FIELDS, MAX_FIELD_VALUE, tidyFieldName } from "./features/fields";
 import { balanceSteps, syncLinkedParticipants } from "./sequence/sequence";
 import type {
+  ArchitectureRule,
   BlockTextStyle,
+  RuleDetail,
+  RuleMatch,
+  CanvasGuides,
+  Layer,
   ConnectionSide,
   ContainerStyle,
   Diagram,
@@ -83,7 +91,8 @@ const SHORT_HEX_COLOR = /^#[0-9a-f]{3}$/i;
 /** Bigger than any real diagram; larger values would stall rendering and export. */
 const MAX_SIZE = 10_000;
 const MAX_COORDINATE = 100_000;
-const DETAIL_KEYS: (keyof NodeDetails)[] = ["technology", "owner", "description", "notes"];
+const DETAIL_KEYS = ["technology", "owner", "description", "notes", "alt"] as const satisfies readonly (keyof NodeDetails)[];
+const MAX_GUIDES = 50;
 
 type Raw = Record<string, unknown>;
 
@@ -212,6 +221,15 @@ function parseNode(
   // A link is only kept if it is a plain web address, so a file can't carry a javascript: or data: link into the app.
   const link = safeWebAddress(text(data.link));
   if (link) details.link = link;
+  // Values of the diagram's own fields; those the diagram doesn't list are dropped once its list is read.
+  if (isObject(data.fields)) {
+    const fields: Record<string, string> = {};
+    for (const [name, value] of Object.entries(data.fields).slice(0, MAX_FIELDS * 2)) {
+      const kept = typeof value === "string" ? value.slice(0, MAX_FIELD_VALUE) : undefined;
+      if (kept?.trim() && tidyFieldName(name) === name) fields[name] = kept;
+    }
+    if (Object.keys(fields).length) details.fields = fields;
+  }
   const colorKey = text(data.colorKey);
   // The diagram's own icons are checked once they're all read (`dropMissingIcons`).
   const icon = type === "block" ? (oneOf(data.icon, COMPONENT_ICON_KEYS) ?? (isCustomIconKey(data.icon) ? data.icon : undefined)) : undefined;
@@ -242,6 +260,9 @@ function parseNode(
     },
     parentId: text(raw.parentId),
     zIndex: finite(raw.zIndex),
+    ...(raw.locked === true ? { locked: true as const } : {}),
+    // Kept only if the diagram has the layer (`dropUnknownLayersAndFields`).
+    ...(text(raw.layer) ? { layer: text(raw.layer) } : {}),
     data:
       type === "text"
         ? parseTextData(data, label)
@@ -262,6 +283,8 @@ function parseNode(
             ...(icon ? { icon } : {}),
             ...(shape ? { shape } : {}),
             ...parseBlockStyle(data),
+            // The link between copies of one component shown in several views: a short plain id.
+            ...(typeof data.ref === "string" && /^[\w-]{1,40}$/.test(data.ref) ? { ref: data.ref } : {}),
           },
   };
   return { node, repaired, unknownIcon };
@@ -285,6 +308,122 @@ function parseTextData(data: Record<string, unknown>, label: string): TextNodeDa
     ...(data.legend === "used" || data.legend === "all" ? { legend: data.legend } : {}),
     ...(isObject(data.line) ? { line: parseFreeLine(data.line) } : {}),
   };
+}
+
+/** Ruler guides: up to `MAX_GUIDES` whole-pixel positions on each axis. */
+function parseGuides(raw: unknown): CanvasGuides | undefined {
+  if (!isObject(raw)) return undefined;
+  const axis = (values: unknown) =>
+    Array.isArray(values)
+      ? [...new Set(values.map(finite).filter((value): value is number => value !== undefined).map((value) => Math.round(clamp(value, MAX_COORDINATE))))]
+          .slice(0, MAX_GUIDES)
+          .sort((a, b) => a - b)
+      : [];
+  const x = axis(raw.x);
+  const y = axis(raw.y);
+  return x.length || y.length ? { ...(x.length ? { x } : {}), ...(y.length ? { y } : {}) } : undefined;
+}
+
+function parseLayers(raw: unknown): Layer[] {
+  if (!Array.isArray(raw)) return [];
+  const layers: Layer[] = [];
+  for (const item of raw) {
+    if (!isObject(item) || layers.length >= MAX_LAYERS) continue;
+    const id = text(item.id);
+    const name = text(item.name)?.replace(/\s+/g, " ").trim().slice(0, MAX_LAYER_NAME);
+    if (!id || !name || layers.some((layer) => layer.id === id)) continue;
+    layers.push({ id, name, ...(item.hidden === true ? { hidden: true as const } : {}), ...(item.locked === true ? { locked: true as const } : {}) });
+  }
+  return layers;
+}
+
+function parseFieldNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const names: string[] = [];
+  for (const item of raw) {
+    const name = typeof item === "string" ? tidyFieldName(item) : "";
+    if (name && names.length < MAX_FIELDS && !names.some((other) => other.toLowerCase() === name.toLowerCase())) names.push(name);
+  }
+  return names;
+}
+
+const MATCH_BYS = new Set(["any", "category", "container", "layer", "technology"]);
+const BUILT_IN_RULE_DETAILS = new Set(["owner", "technology", "description", "link"]);
+
+function parseRuleMatch(raw: unknown): RuleMatch | undefined {
+  if (!isObject(raw) || typeof raw.by !== "string" || !MATCH_BYS.has(raw.by)) return undefined;
+  const by = raw.by as RuleMatch["by"];
+  if (by === "any") return { by };
+  return { by, value: nameText(raw.value)?.trim() ?? "" };
+}
+
+/** The team's rules: ones of an unknown kind, or missing what they're about, are left out with a note. */
+function parseRules(raw: unknown, fixes: string[]): ArchitectureRule[] {
+  if (!Array.isArray(raw)) return [];
+  const rules: ArchitectureRule[] = [];
+  const ids = new Set<string>();
+  let skipped = 0;
+  for (const item of raw) {
+    if (rules.length >= MAX_RULES) break;
+    if (!isObject(item) || typeof item.id !== "string" || !item.id || ids.has(item.id)) {
+      skipped++;
+      continue;
+    }
+    const base = { id: item.id, ...(nameText(item.name)?.trim() ? { name: nameText(item.name)!.trim() } : {}) };
+    let rule: ArchitectureRule | undefined;
+    if (item.kind === "forbid-connection") {
+      const from = parseRuleMatch(item.from);
+      const to = parseRuleMatch(item.to);
+      if (from && to) rule = { ...base, kind: item.kind, from, to };
+    } else {
+      const match = parseRuleMatch(item.match);
+      if (match && item.kind === "require-detail" && typeof item.detail === "string") {
+        const detail = item.detail.startsWith("field:") ? `field:${tidyFieldName(item.detail.slice(6))}` : item.detail;
+        if (BUILT_IN_RULE_DETAILS.has(detail) || (detail.startsWith("field:") && detail.length > 6)) rule = { ...base, kind: item.kind, match, detail: detail as RuleDetail };
+      } else if (match && item.kind === "allowed-protocols" && Array.isArray(item.protocols)) {
+        const protocols = item.protocols.map((protocol) => nameText(protocol)?.trim()).filter((protocol): protocol is string => !!protocol).slice(0, MAX_RULE_PROTOCOLS);
+        rule = { ...base, kind: item.kind, match, protocols };
+      } else if (match && item.kind === "max-connections" && finite(item.max) !== undefined) {
+        rule = { ...base, kind: item.kind, match, max: Math.max(0, Math.min(MAX_RULE_CONNECTIONS, Math.round(item.max as number))) };
+      }
+    }
+    if (!rule) {
+      skipped++;
+      continue;
+    }
+    ids.add(rule.id);
+    rules.push(rule);
+  }
+  if (skipped) fixes.push(`Left out ${plural(skipped, "rule")} that couldn't be read.`);
+  return rules;
+}
+
+/** Drops layers and field values the diagram doesn't list, on every tab and internal design. */
+function dropUnknownLayersAndFields(sections: DiagramSection[], layers: ReadonlySet<string>, fields: ReadonlySet<string>): DiagramSection[] {
+  const fix = (node: DiagramNode): DiagramNode => {
+    let next = node;
+    if (node.layer && !layers.has(node.layer)) {
+      next = { ...node };
+      delete next.layer;
+    }
+    if (next.data.kind !== "text" && next.data.fields) {
+      const kept = Object.fromEntries(Object.entries(next.data.fields).filter(([name]) => fields.has(name)));
+      if (Object.keys(kept).length !== Object.keys(next.data.fields).length) {
+        const data = { ...next.data, fields: Object.keys(kept).length ? kept : undefined };
+        next = { ...next, data } as DiagramNode;
+      }
+    }
+    if (next.data.kind === "block" && next.data.detail) {
+      const detail = next.data.detail;
+      const nodes = detail.nodes.map(fix);
+      if (nodes.some((child, index) => child !== detail.nodes[index])) next = { ...next, data: { ...next.data, detail: { ...detail, nodes } } } as DiagramNode;
+    }
+    return next;
+  };
+  return sections.map((section) => {
+    const nodes = section.nodes.map(fix);
+    return nodes.some((node, index) => node !== section.nodes[index]) ? { ...section, nodes } : section;
+  });
 }
 
 function parseFreeLine(raw: Raw): FreeLine {
@@ -486,11 +625,15 @@ function parseSection(raw: unknown, index: number, legendKeys: Set<string>, fixe
     };
   }
   const { nodes, edges } = parseView(section.nodes, section.edges, name, legendKeys, fixes, 0);
+  const guides = parseGuides(section.guides);
+  const alt = text(section.alt)?.trim();
   return {
     id: text(section.id) || createId("section"),
     name,
     nodes,
     ...(edges.length ? { edges } : {}),
+    ...(guides ? { guides } : {}),
+    ...(alt ? { alt } : {}),
   };
 }
 
@@ -588,7 +731,11 @@ function parseView(
     }
     const detail = parseView(raw.nodes, raw.edges, `${name} › ${node.data.label}`, legendKeys, fixes, 1);
     if (!detail.nodes.length) return node;
-    return { ...node, data: { ...node.data, detail: { nodes: detail.nodes, ...(detail.edges.length ? { edges: detail.edges } : {}) } } };
+    const guides = parseGuides(raw.guides);
+    return {
+      ...node,
+      data: { ...node.data, detail: { nodes: detail.nodes, ...(detail.edges.length ? { edges: detail.edges } : {}), ...(guides ? { guides } : {}) } },
+    };
   });
   return { nodes: withDetails, edges };
 }
@@ -742,7 +889,14 @@ export function parseDiagram(input: unknown): ParsedDiagram {
     updatedAt: text(input.updatedAt) ?? now,
   };
   if (typeof input.showTechnology === "boolean") diagram.showTechnology = input.showTechnology;
+  const layers = parseLayers(input.layers);
+  if (layers.length) diagram.layers = layers;
+  const fieldNames = parseFieldNames(input.fields);
+  if (fieldNames.length) diagram.fields = fieldNames;
+  diagram.sections = dropUnknownLayersAndFields(diagram.sections, new Set(layers.map((layer) => layer.id)), new Set(fieldNames));
   if (input.numberConnections === true) diagram.numberConnections = true;
+  const rules = parseRules(input.rules, fixes);
+  if (rules.length) diagram.rules = rules;
   const checkpoints = parseCheckpoints(input.checkpoints, fixes);
   if (checkpoints.length) diagram.checkpoints = checkpoints;
   const comments = parseComments(input.comments, commentTargets({ sections }), fixes);

@@ -32,7 +32,7 @@ const items = () => [...document.querySelectorAll<HTMLButtonElement>('[role="men
 const item = (name: string | RegExp) => screen.getByRole("menuitem", { name }) as HTMLButtonElement;
 
 describe("the empty canvas's menu", () => {
-  it("offers paste, adding things, select all and fit; paste needs something copied, and an empty canvas has nothing to select", () => {
+  it("offers paste, adding things, tidying, select all and fit; paste needs something copied, and an empty canvas has nothing to select", () => {
     show("pane");
     expect(items().map((button) => button.textContent?.replace(/(⌘|Ctrl\+).*|Shift\+1|[BCT]$/, "").trim())).toEqual([
       "Paste here",
@@ -41,6 +41,9 @@ describe("the empty canvas's menu", () => {
       "Add text here",
       "Add line here",
       "Add legend box here",
+      "Tidy left to right",
+      "Tidy top to bottom",
+      "Thorough layout",
       "Select all",
       "Fit everything",
     ]);
@@ -79,7 +82,7 @@ describe("a box's menu", () => {
     show("node");
     const menu = screen.getByRole("menu");
     expect(menu.getAttribute("aria-label")).toBe(view().nodes[0].data.label);
-    for (const name of [/Open internal design/, /Rename/, "Details", /Cut/, /^Copy(?! style)/, /Duplicate/, /Copy style/, /Paste style/, /Bring to front/, /Send to back/, /Group in container/, /Zoom to this/, /^Delete/]) {
+    for (const name of [/Open internal design/, /Rename/, "Details", /Cut/, /^Copy(?! style)/, /Duplicate/, /Copy style/, /Paste style/, /Bring to front/, /Send to back/, /Group in container/, /^Lock$/, /Zoom to this/, /^Delete/]) {
       expect(item(name)).toBeTruthy();
     }
     // A component on the canvas, not in a container: nothing to ungroup.
