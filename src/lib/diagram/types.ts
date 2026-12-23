@@ -76,8 +76,30 @@ export type BasicShape = "ellipse" | "triangle" | "hexagon" | "star" | "arrow" |
 export type BlockShape = FlowchartShape | BasicShape;
 /** A drawn shape turned a quarter, half or three quarters clockwise (the box keeps its sides, so lines still join). */
 export type ShapeRotation = 90 | 180 | 270;
+/**
+ * Where a component's name goes, as Visio's text block: inside the shape, in the middle, at a side or in a corner; or
+ * outside it, beside one of its sides.
+ */
+export type LabelPlace =
+  | "center"
+  | "top"
+  | "bottom"
+  | "left"
+  | "right"
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right"
+  | "outside-top"
+  | "outside-bottom"
+  | "outside-left"
+  | "outside-right";
 /** How a component's text and outline look; absent fields are the usual look. */
 export interface BlockTextStyle {
+  /** Where the name goes; absent is the middle. */
+  labelPlace?: LabelPlace;
+  /** How far the name is moved from that place, in canvas pixels; set by dragging its yellow handle. */
+  labelOffset?: Position;
   /** #rrggbb; absent picks black or white, whichever reads best on the fill. */
   textColor?: string;
   /** In px; absent is 12. */
@@ -298,6 +320,13 @@ export interface DiagramEdge {
    * stub stays square to the box's side and the run moves off it). Relative, like `runs` (see `layout/runs.ts`).
    */
   endRuns?: [number, number];
+  /**
+   * The shape of line `runs` and `endRuns` were made for: each run in order, across (h) or up and down (v), e.g.
+   * "hvh". When the line's shape changes (a box moved, the sides turned, it now goes around something) they no longer
+   * fit, so they're not applied and the line is drawn as usual, as Visio drops manual routing it can't keep; back in
+   * that shape, they apply again. Absent (older files): applied when their count fits.
+   */
+  runsShape?: string;
   /**
    * How far the caption is moved from where it's drawn by default (the middle of the line), in canvas pixels; set by
    * dragging the caption. Relative, so it moves with the line.

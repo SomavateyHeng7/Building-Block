@@ -358,6 +358,14 @@ The panel's **Text** (colour, size, bold, italic) and **Outline** (colour, solid
 (`updateBlockStyle`, one undo step for many components); the format painter carries them. Rotation has no shortcut:
 Visio's Ctrl+L and Ctrl+R are the browser's address bar and reload.
 
+**Moving a component's name** (Visio's text block): a selected component has a yellow handle by its name
+(`LabelHandle` in `BlockNode.tsx`). Dragging it moves the name anywhere in the shape or out beside it; dragging the
+name itself still moves the component. It settles on a place when within 6 px (Alt: no snapping), and double-clicking
+the handle puts it back in the middle. **Text position** in the panel picks one of the 13 places on a small map of the
+shape, for keyboard use and for several components at once. A name outside takes the canvas's text colour, not the
+fill's; the quick-add arrow on that side is left out, as it would cover the name. Locked components have no handle.
+Picture exports grow to fit names outside (`boundsWithLabels`), and Visio files keep the place both ways.
+
 ### Line ends — `lineEnds.ts`
 
 A line's **Line ends** (panel) pick the mark at each end from Visio's set: arrows (filled, open, a circle), UML's
@@ -369,8 +377,9 @@ arrows. draw.io's arrows, ER ends and diamonds come in as these marks.
 
 ### Gluing an end to a point on a side
 
-Drop a dragged line end within 10 px of a box's side, away from its middle dot, and it joins there (Visio's glue to
-a point), in eighths of the side so lines line up (`catchEnd` → `sourceAt` / `targetAt`). The point stays the same
+Drop a dragged (or newly drawn) line end within 8 screen px of a box's edge, away from its middle dot, and it joins
+exactly there (Visio's glue to shape geometry), settling on an eighth of the side only within 5 px of one so lines
+can be lined up without the end jumping (`findGlue` in `layout/glue.ts` → `sourceAt` / `targetAt`). The point stays the same
 fraction of the side as the box moves or resizes; such a line no longer follows the facing sides round. Dropped on
 the middle dot, or on the box itself, it goes back to the middle.
 
@@ -643,7 +652,7 @@ panel is showing (`PanelTitle`'s `action`).
 | A free line | **Line** | Caption, Line ends (start, end), Line (solid / dashed), Colour and thickness, Comments, Delete |
 | A text box | **Text box** (or **Legend box**) | Text (a legend box's Title), Shows (legend box: categories used here, or every one), Size (10–48 px), Bold, Align, Position & size, Comments, Delete |
 | Nothing (in an internal design) | **Internal design** | The component it belongs to, its technology and description, **its connections at L1** (click to go to the neighbour; ✓ when drawn here), Add L1 neighbours as context, Back, then the same as on a tab |
-| One node | **Component** / **Container** | "In *container*" link, Label (blank → default on blur), **Position & size** (X, Y, W, H in whole px, relative to the container for a component in one; arrow keys step 1, Shift 10; `setNodeGeometry` grows the container to keep it inside), Color (legend swatches), **Shape** (components: the seven flowchart shapes and eight basic shapes), **Text**, **Outline** and **Rotate** (components), Icon (components only: None plus the built-in set), Technology (components only), Owner, Description, Notes (grows with the text; + Assumption / Risk / Open question / Decision starters), then: Connections (list + "Connect to…" picker, with Components and Containers groups; containers have it too) and **Internal design (L2)** for components on a tab; Header, Outline and Layout (Tidy, Fit, Ungroup) for containers; Group in container (components not in one); **Fields**, **Alt text** (Write it for me), **Layer** and **Lock**; Delete. Free lines and text boxes have Layer and Lock too. |
+| One node | **Component** / **Container** | "In *container*" link, Label (blank → default on blur), **Position & size** (X, Y, W, H in whole px, relative to the container for a component in one; arrow keys step 1, Shift 10; `setNodeGeometry` grows the container to keep it inside), Color (legend swatches), **Shape** (components: the seven flowchart shapes and eight basic shapes), **Text**, **Text position**, **Outline** and **Rotate** (components), Icon (components only: None plus the built-in set), Technology (components only), Owner, Description, Notes (grows with the text; + Assumption / Risk / Open question / Decision starters), then: Connections (list + "Connect to…" picker, with Components and Containers groups; containers have it too) and **Internal design (L2)** for components on a tab; Header, Outline and Layout (Tidy, Fit, Ungroup) for containers; Group in container (components not in one); **Fields**, **Alt text** (Write it for me), **Layer** and **Lock**; Delete. Free lines and text boxes have Layer and Lock too. |
 
 **Why "Connect to…" exists as well as dragging:** dragging between small handles is hard on touch screens and for
 keyboard users. The picker suggests sensible sides with `suggestConnectionSides` (the sides facing each other).

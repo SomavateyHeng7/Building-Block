@@ -20,6 +20,7 @@ see the decision at the end).
 | Connectors: dynamic glue, right-angle/curved/straight, line jumps, line ends incl. crow's foot | Have | `ConnectionEdge`, `hops.ts`, `lineEnds.ts` |
 | Layers (show, hide, lock) | Have | `features/layers.ts` |
 | Rulers, guides, grid, snap, alignment, distribute, size and position fields | Have | `Rulers.tsx`, `guides.ts` |
+| Moving a shape's text (text block, control handle) | Have | `labelPlace.ts`: in or beside the shape; the text can't be turned on its own |
 | Rotation, grouping, locking (Protection) | Partial | Quarter turns only; free rotation planned (phase 2) |
 | Format painter, themes | Partial | Format painter; diagram-wide colour themes planned (phase 2) |
 | 250,000+ shapes and stencils | Partial | ~17 built-in icons + your own uploaded icons. Phase 1: AWS, Azure, Google Cloud and Kubernetes icon sets (each vendor publishes them for use in architecture diagrams); phase 2: searchable shape library and saving your own stencils |

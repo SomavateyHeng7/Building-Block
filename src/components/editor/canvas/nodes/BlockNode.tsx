@@ -2,16 +2,17 @@
 
 import { linkedPlaces } from "@/lib/diagram/features/linkedViews";
 import { useShiftHeld } from "../../shared/shiftKey";
-import { memo, useCallback, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Handle, NodeResizer, Position, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
 import { iconLook } from "@/lib/diagram/features/customIcons";
 import { shapeInfo } from "@/lib/diagram/shapes";
+import { LABEL_PAD, OUTSIDE_LABEL_WIDTH, labelPlaceInfo, placeLabelAt } from "@/lib/diagram/layout/labelPlace";
 import { MIN_NODE_SIZE } from "@/lib/diagram/layout/layout";
 import { defaultLabel, tidyName } from "@/lib/diagram/factory";
 import { readableTextOn } from "@/lib/diagram/palette";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
-import type { BlockNodeData, ConnectionSide } from "@/lib/diagram/types";
+import type { BlockNodeData, ConnectionSide, LabelPlace, Position as Point } from "@/lib/diagram/types";
 import { showDetails } from "@/components/editor/shared/detailsPanel";
 import { CommentMarker } from "./CommentMarker";
 import { useReadOnly } from "@/components/editor/shared/viewMode";
@@ -26,6 +27,17 @@ export const SIDES = [
   { id: "bottom", position: Position.Bottom },
   { id: "left", position: Position.Left },
 ] as const;
+
+const FLEX_PLACE = { start: "flex-start", middle: "center", end: "flex-end" } as const;
+const TEXT_ALIGN = { start: "left", middle: "center", end: "right" } as const;
+
+/** A name beside the shape, `LABEL_GAP` (8px) off that side. */
+const OUTSIDE_LABEL: Record<ConnectionSide, CSSProperties> = {
+  top: { left: "50%", bottom: "calc(100% + 8px)", transform: "translateX(-50%)", maxWidth: `max(100%, ${OUTSIDE_LABEL_WIDTH}px)`, textAlign: "center" },
+  bottom: { left: "50%", top: "calc(100% + 8px)", transform: "translateX(-50%)", maxWidth: `max(100%, ${OUTSIDE_LABEL_WIDTH}px)`, textAlign: "center" },
+  left: { right: "calc(100% + 8px)", top: "50%", transform: "translateY(-50%)", maxWidth: OUTSIDE_LABEL_WIDTH },
+  right: { left: "calc(100% + 8px)", top: "50%", transform: "translateY(-50%)", maxWidth: OUTSIDE_LABEL_WIDTH },
+};
 
 function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
   const updateNodeLabel = useDiagramStore((state) => state.updateNodeLabel);
@@ -61,13 +73,25 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
   // Shapes other than a box or pill are an SVG outline behind the label, inset so the text stays inside.
   const drawn = !!info.path;
 
+  // Where the name goes (Visio's text block): in the middle, or anywhere in or beside the shape.
+  const place = labelPlaceInfo(data.labelPlace);
+  const { outside } = place;
+  const offset = data.labelOffset;
+  const placed = place.value !== "center" && !outside;
+  const labelRef = useRef<HTMLDivElement>(null);
+  const alone = useDiagramStore((state) => state.selectedNodeIds.length === 1);
+  const padX = (width: number) => (drawn ? (info.inset / 100) * width : shape === "terminal" ? 12 : placed ? LABEL_PAD : 0);
+
   return (
     <div
-      className={`relative flex h-full w-full items-center justify-center text-center text-xs font-medium ${drawn ? "" : `border ${corners}`}`}
+      className={`relative flex h-full w-full text-xs font-medium ${drawn ? "" : `border ${corners}`}`}
       title={data.description ?? (entryColor ? undefined : "No legend category assigned")}
       style={{
         backgroundColor: drawn ? undefined : color,
-        paddingInline: drawn ? `${info.inset}%` : undefined,
+        alignItems: FLEX_PLACE[place.y],
+        justifyContent: FLEX_PLACE[place.x],
+        paddingBlock: placed ? LABEL_PAD : undefined,
+        paddingInline: drawn ? `${info.inset}%` : placed && shape !== "terminal" ? LABEL_PAD : undefined,
         borderColor: outline,
         borderStyle: dashed ? "dashed" : "solid",
         borderWidth: !drawn && data.outlineColor && !selected ? 2 : undefined,
@@ -99,7 +123,7 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
           </g>
         </svg>
       )}
-      {!readOnly && <QuickAdd id={id} flowchart={flowchart} />}
+      {!readOnly && <QuickAdd id={id} flowchart={flowchart} labelSide={outside} />}
       {/* Corner squares and edge strips resize; the round dots in the middle of each side draw connections. */}
       <NodeResizer
         keepAspectRatio={keepRatio} minWidth={MIN_NODE_SIZE.block.width} minHeight={MIN_NODE_SIZE.block.height} isVisible={selected && !readOnly} />
@@ -113,46 +137,136 @@ function BlockNodeComponent({ id, data, selected }: NodeProps<BlockFlowNode>) {
       <CommentMarker id={id} />
       {data.detail?.nodes.length ? <DetailBadge id={id} count={data.detail.nodes.length} /> : null}
       {data.ref && <LinkedBadge linkRef={data.ref} />}
-      {editing ? (
-        // A name can take several lines (Shift+Enter), as Visio's shape text can; Enter finishes.
-        <textarea
-          autoFocus
-          rows={1}
-          aria-label="Name"
-          className="nodrag nopan field-sizing-content max-h-full w-full resize-none overflow-hidden bg-transparent px-1 text-center leading-tight outline-none"
-          defaultValue={data.label}
-          onFocus={(event) => event.currentTarget.select()}
-          onBlur={(event) => {
-            const name = tidyName(event.target.value);
-            if (!cancelled.current) updateNodeLabel(id, name || defaultLabel("block"));
-            setEditing(false);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-            if (event.key === "Escape") {
-              cancelled.current = true;
-              event.currentTarget.blur();
-            }
-          }}
-        />
-      ) : (
-        <span className="relative flex min-w-0 items-center gap-1.5 px-1">
-          {icon?.path && <ComponentIcon path={icon.path} label={icon.label} />}
-          {/* A data address, so there is nothing for the framework's image loader to optimise. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {icon?.image && <img src={icon.image} alt={icon.label} draggable={false} className="h-5 w-5 shrink-0 object-contain" />}
-          <span className="flex min-w-0 flex-col leading-tight">
-            <span className="whitespace-pre-line">{data.label}</span>
-            {showTechnology && data.technology && (
-              <span className="text-[10px] font-normal">[{data.technology}]</span>
-            )}
+      <div
+        ref={labelRef}
+        className={`bb-label ${outside ? `bb-label-outside absolute w-max ${data.textColor ? "" : "text-zinc-900 dark:text-zinc-100"}` : `relative flex max-h-full min-w-0 max-w-full ${editing ? "w-full" : ""}`}`}
+        style={{ ...(outside ? OUTSIDE_LABEL[outside] : {}), textAlign: TEXT_ALIGN[place.x], translate: offset ? `${offset.x}px ${offset.y}px` : undefined }}
+      >
+        {editing ? (
+          // A name can take several lines (Shift+Enter), as Visio's shape text can; Enter finishes.
+          <textarea
+            autoFocus
+            rows={1}
+            aria-label="Name"
+            className="nodrag nopan field-sizing-content max-h-full w-full resize-none overflow-hidden bg-transparent px-1 leading-tight outline-none [text-align:inherit]"
+            defaultValue={data.label}
+            onFocus={(event) => event.currentTarget.select()}
+            onBlur={(event) => {
+              const name = tidyName(event.target.value);
+              if (!cancelled.current) updateNodeLabel(id, name || defaultLabel("block"));
+              setEditing(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+              if (event.key === "Escape") {
+                cancelled.current = true;
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        ) : (
+          <span className="flex min-w-0 items-center gap-1.5 px-1">
+            {icon?.path && <ComponentIcon path={icon.path} label={icon.label} />}
+            {/* A data address, so there is nothing for the framework's image loader to optimise. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {icon?.image && <img src={icon.image} alt={icon.label} draggable={false} className="h-5 w-5 shrink-0 object-contain" />}
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="whitespace-pre-line">{data.label}</span>
+              {showTechnology && data.technology && (
+                <span className="text-[10px] font-normal">[{data.technology}]</span>
+              )}
+            </span>
           </span>
-        </span>
-      )}
+        )}
+        {selected && alone && !readOnly && !editing && (
+          <LabelHandle id={id} place={place.value} offset={offset} padX={padX} label={labelRef} />
+        )}
+      </div>
     </div>
+  );
+}
+
+/** How near (in screen pixels) a dragged name is to a place before it goes exactly there. */
+const LABEL_SNAP = 6;
+
+/**
+ * Visio's yellow control handle: dragging it moves the name, in the shape or out beside it (dragging the name itself
+ * moves the component). It settles on a place when near one; Alt puts it exactly where the pointer is. Double-click
+ * puts the name back in the middle. The details panel's Text position does the same from the keyboard.
+ */
+function LabelHandle({
+  id,
+  place,
+  offset,
+  padX,
+  label,
+}: {
+  id: string;
+  place: LabelPlace;
+  offset?: Point;
+  padX: (width: number) => number;
+  label: RefObject<HTMLDivElement | null>;
+}) {
+  const updateBlockStyle = useDiagramStore((state) => state.updateBlockStyle);
+  const { getZoom } = useReactFlow();
+  /** Where the pointer went down on the screen, and the name's middle then, from the shape's corner. */
+  const drag = useRef<{ screen: Point; centre: Point; moved: boolean } | null>(null);
+
+  /** The shape's and the name's boxes, in canvas pixels. */
+  const measure = () => {
+    const shape = label.current?.closest(".react-flow__node")?.getBoundingClientRect();
+    const name = label.current?.getBoundingClientRect();
+    if (!shape || !name) return null;
+    const zoom = getZoom();
+    return {
+      zoom,
+      box: { width: shape.width / zoom, height: shape.height / zoom },
+      name: { width: name.width / zoom, height: name.height / zoom },
+      centre: { x: (name.left + name.width / 2 - shape.left) / zoom, y: (name.top + name.height / 2 - shape.top) / zoom },
+    };
+  };
+
+  // Under a name near or below a side's connection dot, else over it: always at its left end, off the dots.
+  const under = place.startsWith("top") || place === "outside-bottom";
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label="Move the name"
+      title="Drag to move the name (Alt: no snapping). Double-click to put it back in the middle."
+      className={`bb-label-handle nodrag nopan absolute -left-1 z-10 h-2.5 min-h-0 w-2.5 rotate-45 cursor-move touch-none border border-amber-700 bg-yellow-300 shadow-sm after:absolute after:-inset-1.5 hover:bg-yellow-400 ${under ? "-bottom-2" : "-top-2"}`}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        const at = measure();
+        if (!at) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { screen: { x: event.clientX, y: event.clientY }, centre: at.centre, moved: false };
+      }}
+      onPointerMove={(event) => {
+        const current = drag.current;
+        if (!current) return;
+        const by = { x: event.clientX - current.screen.x, y: event.clientY - current.screen.y };
+        if (!current.moved && Math.hypot(by.x, by.y) < 3) return;
+        current.moved = true;
+        const at = measure();
+        if (!at) return;
+        const centre = { x: current.centre.x + by.x / at.zoom, y: current.centre.y + by.y / at.zoom };
+        const next = placeLabelAt(centre, at.box, at.name, { padX: padX(at.box.width), snap: event.altKey ? 0 : LABEL_SNAP / at.zoom });
+        if ((next.labelPlace ?? "center") === place && next.labelOffset?.x === offset?.x && next.labelOffset?.y === offset?.y) return;
+        updateBlockStyle([id], next);
+      }}
+      onPointerUp={() => (drag.current = null)}
+      onPointerCancel={() => (drag.current = null)}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        updateBlockStyle([id], { labelPlace: undefined, labelOffset: undefined });
+      }}
+    />
   );
 }
 
@@ -177,9 +291,10 @@ interface ArrowDrag {
  * Quick-add arrows, as in Visio (AutoConnect) and draw.io: on a hovered or selected component, a blue arrow off each
  * side. Clicking one adds the same kind of shape that way, lined up and connected (`addConnectedBlock`); on a
  * flowchart, Shift-click adds a decision instead. Dragging one onto another component connects the two; dropping
- * it anywhere else adds the new one there, inside the container it lands in.
+ * it anywhere else adds the new one there, inside the container it lands in. A side with the name beside it
+ * (`labelSide`) has none: the arrow would cover the name.
  */
-function QuickAdd({ id, flowchart }: { id: string; flowchart: boolean }) {
+function QuickAdd({ id, flowchart, labelSide }: { id: string; flowchart: boolean; labelSide?: ConnectionSide }) {
   const addConnectedBlock = useDiagramStore((state) => state.addConnectedBlock);
   const addConnection = useDiagramStore((state) => state.addConnection);
   const { screenToFlowPosition } = useReactFlow();
@@ -209,7 +324,7 @@ function QuickAdd({ id, flowchart }: { id: string; flowchart: boolean }) {
 
   return (
     <>
-      {QUICK_ARROWS.map(({ side, className, rotate }) => {
+      {QUICK_ARROWS.filter((arrow) => arrow.side !== labelSide).map(({ side, className, rotate }) => {
         const where = side === "top" ? "above" : side === "bottom" ? "below" : `to the ${side}`;
         return (
           <button

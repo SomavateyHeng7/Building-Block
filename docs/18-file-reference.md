@@ -83,6 +83,7 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `canvas/canvasFocus.ts` | `goTo`: open a view, select an item and ask the canvas to zoom to it |
 | `shared/exportRendering.ts` | `useRenderEverything`: mounts off-screen nodes while an export pictures the canvas |
 | `canvas/edges/ConnectionEdge.tsx` | A connection line: right-angled, curved or straight, routed around components, with hops; grabbed anywhere to move its runs, with the bars that move them (or the dot that bends it), the end handles that move its ends, a draggable caption and the on-line caption editor |
+| `canvas/edges/glueTargets.ts` | `glueBoxes` (what a line end can glue to, from React Flow's nodes) and `gluedLine` (the line as it will be once let go) |
 | `canvas/edges/componentBoxes.ts` | Components' boxes in canvas coordinates: those near a line (through a grid), and the outline the grab strips' holes are cut from |
 | `canvas/edges/GrabHoles.tsx` | The one clip path that gives every line's grab strips a hole wherever a component is |
 | `canvas/edges/handlePlacement.ts` | Where a run's handle goes: its middle, or clear of the caption |
@@ -151,6 +152,7 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `diagram/features/customIcons.ts` | The diagram's own icons: reading them from a file, turning an upload into a small PNG, and naming any icon |
 | `diagram/features/defaultLegend.ts` | The default legend |
 | `diagram/palette.ts` | Named colours, colour names, next colour, parsing colour codes, readable text colour |
+| `diagram/layout/labelPlace.ts` | Where a component's name goes: the 13 places in and beside the shape, and the nearest one to a dragged name |
 | `diagram/shapes.ts` | The flowchart and basic shapes: meaning, usual size, default name, SVG outline, label inset; `isFlowchart`, `isBasicShape` |
 | `diagram/lineEnds.ts` | Line-end marks (arrows, UML, crow's foot): the list, what each end shows, folding plain arrows back into `direction`, and each mark's SVG |
 | `diagram/freeLine.ts` | Free lines: a box from two ends and back, and keeping a line level, upright or at 45° |
@@ -191,6 +193,7 @@ page's Content-Security-Policy with a fresh nonce ([security](14-security.md#con
 | `editor/staleApp.ts` | `reportIfStaleApp`: the "Building Block has been updated" toast with Reload, for a tab older than the release |
 | `site/errorReport.ts` | `errorDetails` (the copyable crash report) and `staleApp` (a failed load of a newer release's file) |
 | `site/hsts.ts` | `hstsHeader`: Strict-Transport-Security from `HSTS_MAX_AGE` / `HSTS_INCLUDE_SUBDOMAINS`, off by default |
+| `diagram/layout/glue.ts` | `findGlue`: Visio's point, edge and shape glue for a dragged or new line end; `pointOnSide` |
 | `site/consent.ts` | Privacy-notice acceptance, versioned |
 | `editor/recentTemplates.ts` | The last three template ids started (a small preference); `useRecentTemplates`; `recentFirst` orders the start page cards; `pruneRecentTemplates` forgets ids that are no longer templates |
 | `editor/startTemplate.ts` | `startFromTemplate`: builds and opens a template, records it as recent, and marks the tabs in its `compare` pair |

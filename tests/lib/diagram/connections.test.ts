@@ -62,6 +62,16 @@ describe("reading connections from a file", () => {
     expect(diagram.sections[0].edges!.map((edge) => edge.endRuns)).toEqual([[12, -3], undefined, undefined]);
   });
 
+  it("keeps the shape of line moved runs were made for, and nothing that isn't one", () => {
+    const edges = [
+      { id: "e1", source: "a", target: "b", runs: [20], runsShape: "hvh" },
+      { id: "e2", source: "b", target: "a", runs: [20], runsShape: "<script>" },
+      { id: "e3", source: "a", target: "b", runs: [20], runsShape: 7 },
+    ];
+    const { diagram } = parseDiagram(fileWith([block("a"), block("b")], edges));
+    expect(diagram.sections[0].edges!.map((edge) => edge.runsShape)).toEqual(["hvh", undefined, undefined]);
+  });
+
   it("keeps valid connections and their details", () => {
     const edge = {
       id: "e1",
@@ -152,6 +162,19 @@ describe("connections in the editor", () => {
     const kept = store().addConnection({ source: a, target: b });
     store().deleteNodes([container]);
     expect(active().edges?.map((edge) => edge.id)).toEqual([kept]);
+  });
+
+  it("keeps a new line glued to a point along a side, even on the facing sides, like a moved end", () => {
+    const sides = suggestConnectionSides(active().nodes, a, b);
+    const id = store().addConnection({ source: a, target: b, ...sides, targetAt: 0.25 })!;
+    const drawn = active().edges!.find((edge) => edge.id === id)!;
+    expect(drawn).toMatchObject({ ...sides, targetAt: 0.25 });
+    expect(drawn.autoSides).toBeUndefined();
+    // Glued to the middle is the same as not glued: it follows the components.
+    const middle = store().addConnection({ source: b, target: a, sourceSide: sides.targetSide, targetSide: sides.sourceSide, targetAt: 0.5 })!;
+    const plain = active().edges!.find((edge) => edge.id === middle)!;
+    expect(plain.targetAt).toBeUndefined();
+    expect(plain.autoSides).toBe(true);
   });
 
   it("moves an end of a connection to another box and side, dropping its bend", () => {

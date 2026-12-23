@@ -109,7 +109,7 @@ export default function EdgeMenu() {
         className={ITEM}
         disabled={!moved}
         title={moved ? undefined : "Nothing on this line has been moved"}
-        onClick={() => run(() => updateConnection(id, { bend: undefined, runs: undefined, endRuns: undefined, labelOffset: undefined }, { ownStep: true }))}
+        onClick={() => run(() => updateConnection(id, { bend: undefined, runs: undefined, endRuns: undefined, runsShape: undefined, labelOffset: undefined }, { ownStep: true }))}
       >
         Reset line
       </button>

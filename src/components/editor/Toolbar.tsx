@@ -23,6 +23,7 @@ import {
 import { createBlankDiagram } from "@/lib/diagram/factory";
 import { setRecoveryEnabled, useRecoveryEnabled } from "@/lib/diagram/persistence/recovery";
 import {
+  boundsWithLabels,
   canvasToPng,
   componentsCsv,
   connectionsCsv,
@@ -431,7 +432,7 @@ export default function Toolbar({
             if (!viewport) throw new Error("The canvas isn't showing");
             const options = {
               viewport,
-              bounds: sheet ? { x: 0, y: 0, width: sheet.offsetWidth, height: sheet.offsetHeight } : getNodesBounds(getNodes().filter((node) => !node.hidden)),
+              bounds: sheet ? { x: 0, y: 0, width: sheet.offsetWidth, height: sheet.offsetHeight } : boundsWithLabels(getNodesBounds(getNodes().filter((node) => !node.hidden)), viewport),
               title: exportTitle(diagram, view),
               // While a comparison is shown, the picture's legend says what the change colours mean.
               // Left out entirely when the person chose a picture without a legend.

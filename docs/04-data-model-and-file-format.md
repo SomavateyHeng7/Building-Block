@@ -164,6 +164,10 @@ fill), `fontSize` (8–96 px; absent 12), `bold`, `italic`, `outlineColor` (`#rr
 `dashed`; absent is solid, or dashed for a component without a category). `rotation` (`90`, `180` or `270`) turns a
 drawn shape clockwise inside its box; the name stays upright. Rotate Left/Right also swaps the box's width and height
 about its middle, so `size` is the turned box. A box or pill keeps no rotation.
+`labelPlace` says where the name goes, as Visio's text block: inside at `top`, `bottom`, `left`, `right`, `top-left`,
+`top-right`, `bottom-left` or `bottom-right`, or beside the shape at `outside-top`, `outside-bottom`, `outside-left` or
+`outside-right` (absent: the middle). `labelOffset` (`{x, y}`, whole px) is how far it's moved from there, so it keeps
+its side or corner when the box is resized (`layout/labelPlace.ts`).
 
 **`ref` (one component, many views):** a component shown on several tabs or internal designs has the same `ref`
 (a short id, letters, digits, `_` and `-`) on every copy. Its name, category, icon, technology, owner, description,
@@ -222,7 +226,8 @@ never have their own `detail`. Absent until something is drawn in it, and remove
 | `weight` | `thin` (1 px), `thick` (3 px) or `heavy` (4.5 px); dashes and arrowheads scale with it. | absent: normal, 1.75 px |
 | `arrowhead` | `open`: open arrowheads instead of filled ones. | absent: filled |
 | `startMark`, `endMark` | The mark at each end, chosen one by one (Visio's line ends): `none`, `arrow`, `open`, `hollow` (UML inheritance), `diamond` (composition), `diamond-open` (aggregation), `circle`, and the crow's foot set `one`, `only-one`, `zero-one`, `many`, `one-many`, `zero-many` (`lineEnds.ts`). They win over `direction` and `arrowhead`; a choice those can say (an arrow at the end, at both ends, none) is written as them instead. **Reversing a line keeps them as start and end**, so they swap round as an arrow does. | absent: from `direction` and `arrowhead` |
-| `sourceAt`, `targetAt` | 0–1: where along its side the end joins (0 left or top, 1 right or bottom), set by dropping an end near a side; in eighths. A glued end doesn't take part in spreading lines apart, and the line stops following the facing sides (`autoSides`). | absent: the middle |
+| `sourceAt`, `targetAt` | 0–1: where along its side the end joins (0 left or top, 1 right or bottom), set by dropping an end on a side (exact, settling on an eighth within a few pixels of one). A glued end doesn't take part in spreading lines apart, and the line stops following the facing sides (`autoSides`). | absent: the middle |
+| `runsShape` | The shape of line `runs` and `endRuns` were made for: its runs in order, `h` (across) or `v` (up and down), e.g. `hvh`. They're only applied while the line has that shape. | absent: applied when their count fits |
 | `endRuns` | Two numbers: how far the first and last runs are moved across themselves, in canvas pixels; a 16 px stub stays square to the box's side (a line of one run uses the first). **Relative**, like `runs`. | absent |
 
 ## Example file
@@ -347,6 +352,7 @@ throws `DiagramFileError`, whose message is shown to the user.
 | `icon` naming one of the diagram's own icons that isn't in `icons` | Dropped. | "Removed N icons from components: the pictures weren't in the file." |
 | Connection `color` not `#rgb`/`#rrggbb`, `weight` not thin/thick/heavy, `arrowhead` not `open`, a mark not in the list, `sourceAt`/`targetAt` outside 0–1 (or exactly 0.5) | Dropped (defaults apply). | — |
 | Component `shape` not one of the flowchart or basic shapes; `textColor`/`outlineColor` not `#rrggbb`; `rotation` not 90/180/270 | Dropped (drawn as a box, or the usual look). `fontSize` is kept to 8–96. | — |
+| Component `labelPlace` not in the list, or `labelOffset` without two numbers | Dropped (the name is in the middle, or exactly at its place). | — |
 | Free line (`line`): `start` not a corner | Read as `top-left`; bad marks, colour, weight or style dropped. | — |
 | Text box: text kept as written (line breaks too, up to 10,000 characters); `fontSize` rounded and kept to 8–96; `align` not `center`/`right`, or `bold` not `true` | Dropped (defaults apply). Size defaults to 160×32. A `parentId` that isn't a container is removed, as for a component. | — |
 | Section `look` (written by one earlier version for a draw.io look) | Ignored. | — |
@@ -357,6 +363,7 @@ throws `DiagramFileError`, whose message is shown to the user.
 | Connection `shape` not in the list, or `bend` without two numbers | Dropped (defaults apply); a `bend` is capped at ±100,000. | — |
 | Connection `runs` not a list, or all zero | Dropped. Values that aren't numbers become 0; each is rounded and capped at ±100,000; at most 32 are kept. | — |
 | Connection `labelOffset` without two numbers, or `0,0` | Dropped. Each is rounded and capped at ±100,000. | — |
+| Connection `runsShape` not 1–40 letters `h`/`v` | Dropped. | — |
 | Connection `endRuns` not a list of two, or both zero | Dropped. Values that aren't numbers become 0; each is rounded and capped at ±100,000. | — |
 | `detail` that isn't an object | Ignored. | "skipped the internal design of X, which couldn't be read" |
 | `detail` nested inside a `detail` | Removed (one level deep). | "removed N internal designs nested inside an internal design" |

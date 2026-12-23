@@ -11,7 +11,7 @@ export interface CopiedStyle {
     kind: DiagramNode["data"]["kind"];
     colorKey?: string;
     shape?: BlockNodeData["shape"];
-    /** A component's text, outline and turn. */
+    /** A component's text (where its name goes too), outline and turn. */
     block?: Pick<BlockNodeData, (typeof BLOCK_STYLE)[number]>;
     container?: Pick<ContainerNodeData, "headerPosition" | "headerAlign" | "outlineColor" | "outlineStyle">;
     text?: Pick<TextNodeData, "fontSize" | "align" | "bold">;
@@ -25,7 +25,7 @@ export interface CopiedStyle {
 const EDGE_STYLE = ["direction", "style", "shape", "color", "weight", "arrowhead", "startMark", "endMark"] as const;
 const CONTAINER_STYLE = ["headerPosition", "headerAlign", "outlineColor", "outlineStyle"] as const;
 const TEXT_STYLE = ["fontSize", "align", "bold"] as const;
-const BLOCK_STYLE = ["textColor", "fontSize", "bold", "italic", "outlineColor", "outlineStyle", "rotation"] as const;
+const BLOCK_STYLE = ["textColor", "fontSize", "bold", "italic", "outlineColor", "outlineStyle", "rotation", "labelPlace", "labelOffset"] as const;
 
 function pick<T extends object, K extends keyof T>(item: T, keys: readonly K[]): Pick<T, K> {
   const picked = {} as Pick<T, K>;

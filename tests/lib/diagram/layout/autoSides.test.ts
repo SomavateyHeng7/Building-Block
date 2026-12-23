@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { facingSides } from "@/lib/diagram/layout/layout";
 import { autoSideEdges, withAutoSides } from "@/lib/diagram/layout/autoSides";
 import { getActiveSection, useDiagramStore } from "@/lib/diagram/store";
 import { createBlankDiagram } from "@/lib/diagram/factory";
@@ -141,5 +142,27 @@ describe("quick add", () => {
     expect(added.position).toEqual({ x: 600 - 500 - added.size.width / 2, y: 600 - 500 - added.size.height / 2 });
     const edge = active().edges!.find((candidate) => candidate.target === added.id)!;
     expect(edge).toMatchObject({ sourceSide: "bottom", targetSide: "top" });
+  });
+});
+
+describe("steady sides near the diagonal", () => {
+  const box = (x: number, y: number) => ({ x, y, width: 100, height: 100 });
+  const across = { sourceSide: "right" as const, targetSide: "left" as const };
+  const down = { sourceSide: "bottom" as const, targetSide: "top" as const };
+
+  it("doesn't flicker: a line stays on its sides while the boxes move about the diagonal", () => {
+    // 200 across, 210 down: down wins for a new line, but a line already across stays across.
+    expect(facingSides(box(0, 0), box(200, 210))).toEqual(down);
+    expect(facingSides(box(0, 0), box(200, 210), across)).toEqual(across);
+    expect(facingSides(box(0, 0), box(210, 200), down)).toEqual(down);
+  });
+
+  it("turns once the other way is clearly further", () => {
+    expect(facingSides(box(0, 0), box(200, 260), across)).toEqual(down);
+    expect(facingSides(box(0, 0), box(260, 200), down)).toEqual(across);
+  });
+
+  it("still swaps which side faces which when a box passes the other", () => {
+    expect(facingSides(box(300, 0), box(0, 20), across)).toEqual({ sourceSide: "left", targetSide: "right" });
   });
 });

@@ -43,7 +43,7 @@ export function autoSideEdges(nodes: DiagramNode[], edges: DiagramEdge[]): Diagr
     const from = box(edge.source);
     const to = box(edge.target);
     if (!from || !to) return edge;
-    const { sourceSide, targetSide } = facingSides(from, to);
+    const { sourceSide, targetSide } = facingSides(from, to, edge);
     if (edge.sourceSide === sourceSide && edge.targetSide === targetSide) return edge;
     changed = true;
     return { ...edge, sourceSide, targetSide };

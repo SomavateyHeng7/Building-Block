@@ -24,8 +24,29 @@ function keepInPicture(node: HTMLElement): boolean {
   const classes = node.classList;
   return (
     !classes?.contains("react-flow__resize-control") && !classes?.contains("react-flow__handle") && !classes?.contains("bb-comment-marker") &&
-    !classes?.contains("bb-linked-badge")
+    !classes?.contains("bb-linked-badge") && !classes?.contains("bb-quick-add") && !classes?.contains("bb-label-handle")
   );
+}
+
+/**
+ * `bounds` grown round the names that lie outside their components (`BlockTextStyle.labelPlace`), which the nodes'
+ * own sizes don't count, so a picture doesn't cut them off. Measured on the canvas, whatever its zoom.
+ */
+export function boundsWithLabels(bounds: Rect, viewport: HTMLElement): Rect {
+  const origin = viewport.getBoundingClientRect();
+  const zoom = origin.width / viewport.offsetWidth || 1;
+  let { x: left, y: top } = bounds;
+  let right = left + bounds.width;
+  let bottom = top + bounds.height;
+  for (const label of viewport.querySelectorAll(".bb-label")) {
+    const rect = label.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    left = Math.min(left, (rect.left - origin.left) / zoom);
+    top = Math.min(top, (rect.top - origin.top) / zoom);
+    right = Math.max(right, (rect.right - origin.left) / zoom);
+    bottom = Math.max(bottom, (rect.bottom - origin.top) / zoom);
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 export interface ImageExportOptions {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildVsdx, shapeGeometry, xmlText } from "@/lib/diagram/export/exportVisio";
+import { LABEL_PLACES } from "@/lib/diagram/layout/labelPlace";
 import { parseVisio } from "@/lib/diagram/import/importVisio";
 import { zipReader } from "@/lib/diagram/import/zip";
 import { parseXml } from "@/lib/diagram/import/xml";
@@ -139,6 +140,24 @@ describe("buildVsdx", () => {
       expect(node.size).toEqual({ width: 160, height: 80 });
     }
     expect(container.size).toEqual({ width: 600, height: 300 });
+  });
+
+  it("keeps where each name goes, in and beside the shape, moved and turned", async () => {
+    const looks: Partial<BlockNodeData>[] = [
+      ...LABEL_PLACES.map(({ value }) => (value === "center" ? {} : { labelPlace: value })),
+      { labelOffset: { x: 12, y: -9 } },
+      { labelPlace: "top-left", labelOffset: { x: 5, y: 7 } },
+      { labelPlace: "outside-bottom", labelOffset: { x: -30, y: 14 } },
+      { labelPlace: "outside-right", shape: "decision", rotation: 90 },
+      { labelPlace: "top", shape: "decision", rotation: 270, labelOffset: { x: 6, y: 3 } },
+    ];
+    const diagram = sample();
+    diagram.sections = [{ id: "s1", name: "Names", nodes: looks.map((look, index) => block(`n${index}`, `N${index}`, index * 500, 0, look)), edges: [] }];
+    const { imported } = await roundTrip(diagram);
+    for (const [index, look] of looks.entries()) {
+      const data = imported.sections[0].nodes.find((node) => node.data.label === `N${index}`)!.data as BlockNodeData;
+      expect({ place: data.labelPlace, offset: data.labelOffset }, JSON.stringify(look)).toEqual({ place: look.labelPlace, offset: look.labelOffset });
+    }
   });
 
   it("gives each internal design a page, linked from its component", async () => {
