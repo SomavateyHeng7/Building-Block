@@ -1,3 +1,4 @@
+import { LABEL_GAP, LABEL_PLACES, labelPlaceInfo, placeLabelAt } from "../layout/labelPlace";
 import { createId } from "../factory";
 import { ImportError } from "./importMermaid";
 import { containerInsets, growContainerToFit, suggestConnectionSides } from "../layout/layout";
@@ -9,7 +10,7 @@ import { IMPORTED_CATEGORY } from "./importDrawio";
 import { findAll, parseXml, type XmlElement } from "./xml";
 import { zipReader } from "./zip";
 import { parseVisioTheme, themeFill, type VisioTheme } from "./visioTheme";
-import type { BlockShape, DiagramEdge, LineEndMark, DiagramNode, DiagramSection, Layer, LegendEntry, NodeDetails, Position, ShapeRotation } from "../types";
+import type { BlockTextStyle, BlockShape, DiagramEdge, LineEndMark, DiagramNode, DiagramSection, Layer, LegendEntry, NodeDetails, Position, ShapeRotation } from "../types";
 
 /**
  * Reads a Visio drawing (.vsdx, .vsdm) into architecture tabs, one per foreground page. A .vsdx is a zip of XML
@@ -46,6 +47,8 @@ interface Sheet {
   data: [string, string][];
   /** The User section's rows: name → value (msvStructureType says a container). */
   user: Map<string, string>;
+  /** The first paragraph's alignment (HorzAlign), when the shape or its master sets one. */
+  horzAlign?: string;
   masterName: string;
   masterTitle: string;
   children: Sheet[];
@@ -158,6 +161,7 @@ function readSheet(
     if (!source) continue;
     for (const row of sectionRows(source, "User")) if (row.attributes.N) user.set(row.attributes.N, cellsOf(row).get("Value") ?? "");
   }
+  const horzAlign = [element, base].flatMap((source) => (source ? sectionRows(source, "Paragraph").slice(0, 1) : [])).map((row) => cellsOf(row).get("HorzAlign")).find((value) => value !== undefined);
   const baseChildren = base?.children.find((child) => child.name === "Shapes")?.children ?? [];
   const children =
     depth >= MAX_GROUP_DEPTH
@@ -178,6 +182,7 @@ function readSheet(
       // A Boolean (type 3) is stored as 0 or 1; Visio shows it as FALSE or TRUE.
       .map((row): [string, string] => [row.label, row.type === "3" ? (Number(row.value) ? "TRUE" : "FALSE") : row.value]),
     user,
+    horzAlign,
     masterName: name,
     masterTitle: title,
     children,
@@ -310,6 +315,42 @@ function boxOf(sheet: Sheet, origin: Position, pageHeight: number) {
 function quarterTurn(sheet: Sheet): 0 | ShapeRotation {
   const degrees = Math.round((-num(sheet.cells, "Angle") * 180) / Math.PI / 90) * 90;
   return ((((degrees % 360) + 360) % 360) as 0 | ShapeRotation);
+}
+
+/**
+ * Where a shape's text block puts its text, as a name's place here. Beside the shape (network stencils put theirs
+ * below) from the block's middle; inside it, from the text's alignment. The exact offset inside is read only from
+ * this app's own files: other files' masters often give a block that no longer matches a resized shape.
+ */
+function labelPlacement(sheet: Sheet, turn: 0 | ShapeRotation): Pick<BlockTextStyle, "labelPlace" | "labelOffset"> {
+  const { cells } = sheet;
+  const own = sheet.user.has("BBShape");
+  const w = Math.abs(num(cells, "Width", 1));
+  const h = Math.abs(num(cells, "Height", 0.75));
+  const tw = Math.abs(num(cells, "TxtWidth", w));
+  const th = Math.abs(num(cells, "TxtHeight", h));
+  // The block's middle from the shape's, in the shape's own axes, then as drawn (y down, in pixels).
+  const x = num(cells, "TxtPinX", w / 2) - num(cells, "TxtLocPinX", tw / 2) + tw / 2 - w / 2;
+  const y = num(cells, "TxtPinY", h / 2) - num(cells, "TxtLocPinY", th / 2) + th / 2 - h / 2;
+  const angle = (turn * Math.PI) / 180;
+  const sideways = turn === 90 || turn === 270;
+  const box = { width: (sideways ? h : w) * SCALE, height: (sideways ? w : h) * SCALE };
+  const off = { x: (x * Math.cos(angle) + y * Math.sin(angle)) * SCALE, y: (x * Math.sin(angle) - y * Math.cos(angle)) * SCALE };
+  const centre = { x: box.width / 2 + off.x, y: box.height / 2 + off.y };
+  const beside = placeLabelAt(centre, box, { width: tw * SCALE, height: th * SCALE }, { snap: LABEL_GAP + 2 });
+  let found: Pick<BlockTextStyle, "labelPlace" | "labelOffset">;
+  if (labelPlaceInfo(beside.labelPlace).outside) {
+    found = own ? placeLabelAt(centre, box, { width: tw * SCALE, height: th * SCALE }, { snap: 1 }) : beside;
+  } else {
+    // A turned shape's text turns with it in Visio, so its top isn't the top here.
+    const upright = own || !turn;
+    const across = { "0": "start", "2": "end" }[upright ? (sheet.horzAlign ?? "") : ""] ?? "middle";
+    const down = { "0": "start", "2": "end" }[upright ? (cells.get("VerticalAlign") ?? "") : ""] ?? "middle";
+    const place = LABEL_PLACES.find((candidate) => !candidate.outside && candidate.x === across && candidate.y === down)!.value;
+    const offset = { x: Math.round(off.x), y: Math.round(off.y) };
+    found = { labelPlace: place === "center" ? undefined : place, labelOffset: own && (offset.x || offset.y) ? offset : undefined };
+  }
+  return { ...(found.labelPlace ? { labelPlace: found.labelPlace } : {}), ...(found.labelOffset ? { labelOffset: found.labelOffset } : {}) };
 }
 
 async function readXml(zip: ReturnType<typeof zipReader>, name: string): Promise<XmlElement | null> {
@@ -659,6 +700,7 @@ export async function parseVisio(bytes: Uint8Array, legend: LegendEntry[] = []):
           ...(fill ? { colorKey: categoryFor(fill, categoryName) } : {}),
           ...(shape && shape !== "process" ? { shape } : {}),
           ...(rotation ? { rotation } : {}),
+          ...labelPlacement(item.sheet, turn),
           ...(outline && outline !== "#000000" ? { outlineColor: outline } : {}),
           ...(num(item.sheet.cells, "LinePattern", 1) > 1 ? { outlineStyle: "dashed" as const } : {}),
         },

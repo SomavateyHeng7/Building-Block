@@ -737,8 +737,10 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
     const { source, target } = requested;
     const known = (id: string) => section.nodes.some((node) => node.id === id && node.type !== "text");
     if (source === target || !known(source) || !known(target)) return null;
-    // One on the facing sides (or none given) follows the components, starting on the sides that face now.
-    const auto = facesEachOther(section.nodes, requested);
+    // One on the facing sides (or none given) follows the components, starting on the sides that face now; one glued
+    // to a point along a side stays there, as when an end is moved (`reconnectConnection`).
+    const glued = (at: number | undefined) => at !== undefined && at !== 0.5;
+    const auto = !glued(requested.sourceAt) && !glued(requested.targetAt) && facesEachOther(section.nodes, requested);
     const facing = auto ? suggestConnectionSides(section.nodes, source, target) : undefined;
     const sourceSide = facing?.sourceSide ?? requested.sourceSide;
     const targetSide = facing?.targetSide ?? requested.targetSide;
@@ -761,6 +763,9 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
       ...(sourceSide ? { sourceSide } : {}),
       ...(targetSide ? { targetSide } : {}),
       ...(auto ? { autoSides: true } : {}),
+      // Glued to a point along a side (Visio's glue to shape geometry): kept, unless the sides follow the components.
+      ...(glued(requested.sourceAt) ? { sourceAt: requested.sourceAt } : {}),
+      ...(glued(requested.targetAt) ? { targetAt: requested.targetAt } : {}),
       ...(protocol ? { protocol } : {}),
       // New connections are right-angled (no shape stored), as in Visio, so each run can be dragged.
     };
@@ -825,6 +830,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
             delete moved.bend;
             delete moved.runs;
             delete moved.endRuns;
+            delete moved.runsShape;
             if (sourceAt === undefined || sourceAt === 0.5) delete moved.sourceAt;
             else moved.sourceAt = sourceAt;
             if (targetAt === undefined || targetAt === 0.5) delete moved.targetAt;
@@ -852,6 +858,7 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
     delete first.bend;
     delete first.runs;
     delete first.endRuns;
+    delete first.runsShape;
     delete first.labelOffset;
     const second: DiagramEdge = {
       id: createId("edge"),
@@ -1494,8 +1501,9 @@ export const useDiagramStore = create<DiagramState>((set, get) => ({
         id: createId("edge"),
         source: sourceId,
         target: id,
-        sourceSide: side,
-        targetSide: opposite[side],
+        // Dropped somewhere (`at`), the sides are worked out from where it landed (`withAutoSides`), not kept from the
+        // dot it was dragged from; put off that side, they face already.
+        ...(at ? {} : { sourceSide: side, targetSide: opposite[side] }),
         autoSides: true,
         ...(label ? { label } : {}),
       };

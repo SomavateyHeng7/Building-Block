@@ -51,6 +51,8 @@ import { shapeInfo } from "@/lib/diagram/shapes";
 import PixelGuides, { useGuides } from "./PixelGuides";
 import ConnectionEdge from "./edges/ConnectionEdge";
 import ConnectionPreview from "./edges/ConnectionPreview";
+import { glueBoxes } from "./edges/glueTargets";
+import { findGlue, POINT_REACH } from "@/lib/diagram/layout/glue";
 import { connectionThrough, setSpliceDrag, useSplice } from "./edges/splice";
 import { addL1ContextAndShow, useCanvasFocus } from "./canvasFocus";
 import { startEditingEdge } from "./edges/edgeEditing";
@@ -495,12 +497,20 @@ export default function Canvas() {
 
   // Let go away from any dot, as with the quick-add arrows: over a component, it connects to it (on the sides that
   // face each other); over a container or empty canvas, a new connected component is put there.
+  const flowStore = useStoreApi();
   const handleConnectEnd: OnConnectEnd = useCallback(
     (event, state) => {
       if (state.isValid || state.toHandle || !state.fromNode || !state.fromHandle?.id) return;
       const point = "changedTouches" in event ? event.changedTouches[0] : event;
       if (!point) return;
       const source = state.fromNode.id;
+      // Visio's glue: on a box's edge, the line joins that point of it; anywhere on a component, the facing sides.
+      const dropped = screenToFlowPosition({ x: point.clientX, y: point.clientY });
+      const glue = findGlue(dropped, glueBoxes(flowStore.getState().nodeLookup, [source]), flowStore.getState().transform[2]);
+      if (glue?.side && getNode(source)?.type !== "text") {
+        addConnection({ source, target: glue.nodeId, sourceSide: state.fromHandle.id as ConnectionSide, targetSide: glue.side, ...(glue.along !== undefined ? { targetAt: glue.along } : {}) });
+        return;
+      }
       const under = document.elementsFromPoint(point.clientX, point.clientY);
       const targetId = under
         .map((element) => element.closest<HTMLElement>(".react-flow__node"))
@@ -515,7 +525,7 @@ export default function Canvas() {
         addConnectedBlock(source, state.fromHandle.id as ConnectionSide, undefined, screenToFlowPosition({ x: point.clientX, y: point.clientY }));
       }
     },
-    [addConnection, addConnectedBlock, getNode, screenToFlowPosition],
+    [addConnection, addConnectedBlock, getNode, screenToFlowPosition, flowStore],
   );
 
   // The click that ends a resize isn't a click on the box: with Shift held (keeping its proportions) React Flow would
@@ -531,7 +541,6 @@ export default function Canvas() {
   // Whether the click being handled was with Shift, Cmd or Ctrl: such a click adds a line to the selected ones, or
   // takes it out (`onEdgeClick`), rather than selecting just it. Noted before React Flow handles the click.
   const addingToSelection = useRef(false);
-  const flowStore = useStoreApi();
   useEffect(() => {
     const note = (event: MouseEvent) => {
       addingToSelection.current = event.shiftKey || event.metaKey || event.ctrlKey;
@@ -817,8 +826,9 @@ export default function Canvas() {
       edgeTypes={edgeTypes}
       connectionMode={ConnectionMode.Loose}
       connectionLineComponent={ConnectionPreview}
-      // The line catches a dot from a little way off, so it doesn't have to be aimed at a 10 px target.
-      connectionRadius={36}
+      // A dot catches the line only close up, as in Visio; nearer a box than that, the line glues to the box's edge or
+      // the box itself (`findGlue`, shown by ConnectionPreview and applied by handleConnectEnd), so it never leaps.
+      connectionRadius={POINT_REACH}
       isValidConnection={(connection) =>
         connection.source !== connection.target &&
         getNode(connection.source)?.type !== "text" &&

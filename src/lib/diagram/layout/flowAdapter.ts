@@ -24,6 +24,8 @@ export interface ConnectionEdgeData extends Record<string, unknown> {
   runs?: number[];
   /** How far the first and last runs are moved (`DiagramEdge.endRuns`). */
   endRuns?: [number, number];
+  /** The shape of line they were made for (`DiagramEdge.runsShape`). */
+  runsShape?: string;
   /** How far the caption is moved off the middle of the line (`DiagramEdge.labelOffset`). */
   labelOffset?: Position;
   /** Set when other connections would be drawn on top of this one: how far to move each end clear of them. */
@@ -232,7 +234,7 @@ export function toFlowEdges(
       targetHandle: edge.targetSide ?? null,
       type: "connection",
       ariaLabel: `Connection from ${names?.get(edge.source) ?? "a component"} to ${names?.get(edge.target) ?? "a component"}${caption ? `: ${caption}` : ""}`,
-      data: { shape: edge.shape ?? "step", ...(drawnEnds ? { marks: drawnEnds } : {}), ...(edge.sourceAt !== undefined ? { sourceAt: edge.sourceAt } : {}), ...(edge.targetAt !== undefined ? { targetAt: edge.targetAt } : {}), ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(edge.endRuns ? { endRuns: edge.endRuns } : {}), ...(edge.labelOffset ? { labelOffset: edge.labelOffset } : {}), ...(shift ? { shift } : {}) },
+      data: { shape: edge.shape ?? "step", ...(drawnEnds ? { marks: drawnEnds } : {}), ...(edge.sourceAt !== undefined ? { sourceAt: edge.sourceAt } : {}), ...(edge.targetAt !== undefined ? { targetAt: edge.targetAt } : {}), ...(edge.bend ? { bend: edge.bend } : {}), ...(edge.runs ? { runs: edge.runs } : {}), ...(edge.endRuns ? { endRuns: edge.endRuns } : {}), ...(edge.runsShape ? { runsShape: edge.runsShape } : {}), ...(edge.labelOffset ? { labelOffset: edge.labelOffset } : {}), ...(shift ? { shift } : {}) },
       selected: isSelected(edge.id),
       ...(hiddenNodes?.has(edge.source) || hiddenNodes?.has(edge.target) ? { hidden: true } : {}),
       interactionWidth: 24,

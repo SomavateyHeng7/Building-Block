@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getSmoothStepPath, Position as Side } from "@xyflow/react";
-import { applyEndRuns, applyRuns, corners, END_STUB, followRun, isSideways, movableRuns, runMiddle, runsBetween, snapRun, stepCorners } from "@/lib/diagram/layout/runs";
+import { applyEndRuns, applyRuns, corners, END_STUB, followRun, isSideways, movableRuns, runMiddle, runsBetween, snapRun, stepCorners, lineShapeKey, runsFit } from "@/lib/diagram/layout/runs";
 
 const step = (sx: number, sy: number, sourcePosition: Side, tx: number, ty: number, targetPosition: Side) =>
   getSmoothStepPath({ sourceX: sx, sourceY: sy, sourcePosition, targetX: tx, targetY: ty, targetPosition, borderRadius: 5 })[0];
@@ -172,5 +172,29 @@ describe("keeping a caption on its run", () => {
   it("moves with a run it sits on", () => {
     const moved = applyEndRuns(line, [30, 0]);
     expect(followRun(line, { x: 50, y: 0 }, moved)).toEqual({ x: 50 + END_STUB / 2, y: 30 });
+  });
+});
+
+describe("moved runs keep to the shape of line they were made for", () => {
+  // Right, down, right: one bend each way ("hvh"), one movable run (the upright middle one).
+  const zigzag = [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 80 }, { x: 120, y: 80 }];
+  // The same ends after the boxes moved so the line now leaves downwards: down, across, down ("vhv").
+  const turned = [{ x: 0, y: 0 }, { x: 0, y: 40 }, { x: 120, y: 40 }, { x: 120, y: 80 }];
+
+  it("names a line's shape by its runs", () => {
+    expect(lineShapeKey(zigzag)).toBe("hvh");
+    expect(lineShapeKey(turned)).toBe("vhv");
+  });
+
+  it("applies them while the line keeps that shape, and not once it's turned", () => {
+    expect(runsFit(zigzag, [30], "hvh")).toBe(true);
+    // Same number of runs, other shape: an offset meant for an upright run would move a level one.
+    expect(runsFit(turned, [30], "hvh")).toBe(false);
+  });
+
+  it("reads older files (no shape) as before, when the number of runs fits", () => {
+    expect(runsFit(zigzag, [30], undefined)).toBe(true);
+    expect(runsFit(zigzag, [30, 10, 5], undefined)).toBe(false);
+    expect(runsFit(zigzag, undefined, undefined)).toBe(true);
   });
 });

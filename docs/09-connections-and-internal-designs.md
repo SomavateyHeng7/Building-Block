@@ -23,9 +23,13 @@ the canvas and the file reader all refuse a line to one.
 
 - Drag from one of a component's four dots (handles) to another component. `ConnectionMode.Loose` means any dot can
   start or end a connection. The sides are stored (`sourceSide`, `targetSide`); see **Sides** below for when they
-  change. A dot catches the line from 36 px away (`connectionRadius`). While dragging, the line is drawn as the
-  connection it will become (`edges/ConnectionPreview.tsx`: right angles, same arrowhead; dashed while loose, solid once
-  it has caught a dot, red where it isn't allowed), so nothing changes shape when it's let go.
+  change. While dragging, the line follows the pointer exactly and glues the way Visio does (`findGlue` in
+  `layout/glue.ts`, reaches in screen pixels so they feel the same at any zoom): a **dot** only within 12 px
+  (`connectionRadius`), a **point of an edge** within 8 px of it, or the **whole component** (dynamic glue) when the
+  pointer is anywhere inside it; never a leap from further off. It's drawn as the connection it will become
+  (`edges/ConnectionPreview.tsx`: right angles, same arrowhead; dashed while loose, solid once caught, red where it
+  isn't allowed), with what it caught outlined (solid for the whole box, dashed with a square for a dot or point) and,
+  for the whole box, both ends already on the sides that face each other, so nothing changes when it's let go.
 - Let go away from any dot, it works like the quick-add arrows (`handleConnectEnd` in `Canvas.tsx`): on a component
   it connects to it on the facing sides (the component is outlined while the line is over it); on a container or
   empty canvas a new connected component is put there (`addConnectedBlock`).
@@ -42,6 +46,11 @@ keep their objects, so it costs nothing on most edits. A connection gets `autoSi
 moved, onto the facing sides (or without sides, as Connect to… and quick add do); drawn onto any other sides on
 purpose (a line round the back, a loop), it keeps them. The details panel's **Sides** switch (*Follow components* /
 *Stay put*) changes it either way. Files from before keep their sides as they were.
+
+**Steady near the diagonal:** `facingSides` is given the sides the line is on now, and keeps it across (or up and
+down) until the other way is clearly further: 25% more (`SIDE_HYSTERESIS`). Without that, two boxes near 45° from
+each other flipped the line between the pairs of sides with every pixel of a drag. A new line has no sides to keep,
+so it takes the facing ones outright (quick add dropped somewhere is drawn without sides for this reason).
 
 - **Why decided by the sides drawn, not always on:** most lines join facing sides, and those should follow; a line
   drawn to other sides was drawn that way on purpose, and turning it the moment it's let go would undo the choice.
@@ -75,7 +84,11 @@ run moves off it, joined by a new piece (`applyEndRuns`), so an L-shaped line ca
 one stepped aside. Offsets are whole pixels, and a drag is one undo step however long it pauses (see
 [undo](05-diagram-store-and-undo.md)). The corner two moved runs share moves both ways, so the line stays
 right-angled. A right-angled line's corners are read from React Flow's own path (`stepCorners`), so a line looks
-the same the moment its first run is moved. Offsets are relative, so moved runs stay moved when components move;
+the same the moment its first run is moved. Each move also stores the shape of line the offsets were made for
+(`runsShape`: its runs in order, across `h` or up and down `v`, from `lineShapeKey`). When the line's shape changes
+(a box moved so the sides turned, or it now goes around something) the offsets no longer fit and aren't applied
+(`runsFit`), so the line is drawn as usual rather than with an offset on the wrong run; back in that shape, they
+apply again. Older files without `runsShape` apply them when their count fits. Offsets are relative, so moved runs stay moved when components move;
 when the line changes shape (an end turns to another side) offsets past its runs are ignored. Reversing a line
 reverses its runs and swaps its end runs; moving an end or putting a component in it drops them.
 
@@ -108,7 +121,9 @@ with a `bend` (files, templates) is drawn as before; its first run moved turns t
   line is routed is decided on its path without the bend, so dragging the dot of a routed line moves the route's
   middle run across (`moveMiddleRun`), rather than switching back to the path through the box. Containers and text
   boxes aren't gone around: lines go into containers to reach what's inside. Nothing is saved; exports draw what's
-  on screen.
+  on screen. A line already going around keeps doing so until its usual path clears every component by 12 px
+  (`pathBlocked`, `ROUTE_KEEP`; which lines are routed is noted per line id), so a box dragged along a line doesn't
+  flip it between the two routes pixel by pixel.
   - **Why only lines that would cross something:** lines the architect didn't touch keep the look they had; only
     the ones that were already wrong change. Earlier, avoidance was left out for this reason; deciding per line
     keeps that promise.
@@ -116,9 +131,10 @@ with a `bend` (files, templates) is drawn as before; its first run moved turns t
 
 **Moving an end:** a selected line shows a white dot with a blue ring at each end, 10 screen px out from the box so
 it isn't under the box's own dot (`bb-line-end`, in `ConnectionEdge.tsx`). Drag it, with mouse, pen or finger: the
-line it will become is drawn dashed from the end that stays, solid once it has caught something. Let go on a box's
-dot (caught from 36 px, like drawing a line) to join that side, or on a box itself to join it on the sides that face
-each other (`suggestConnectionSides`); anywhere else the end goes back. Either way it's `reconnectConnection`, one
+end follows the pointer and the line it will become is drawn dashed from the end that stays, solid once it has
+caught something, with the same Visio glue as drawing a line (`findGlue`, applied by `catchEnd` and previewed with
+`gluedLine`): on a dot to join that side, on an edge to join that point of it, or inside a box to join it on the sides
+that face each other (`suggestConnectionSides`, shown before letting go); anywhere else the end goes back. Either way it's `reconnectConnection`, one
 undo step. React Flow's own end dragging is off (`edgesReconnectable={false}`). From the keyboard, a focused end dot's
 arrow keys move that end to that side of its component (↑ top, → right, ↓ bottom, ← left); with Alt, to the nearest
 component that way (`nextComponent` in `edges/componentBoxes.ts`: those within 45° first, never the line's other

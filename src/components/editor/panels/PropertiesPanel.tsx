@@ -32,6 +32,7 @@ import type {
   ContainerStyle,
   HeaderAlign,
   HeaderPosition,
+  LabelPlace,
   LegendEntry,
   NodeDetails,
   OutlineStyle,
@@ -46,6 +47,7 @@ import { requestDelete, ungroup } from "../shared/deletePrompt";
 import SequencePanel from "../sequence/SequencePanel";
 import { ShapeIcon } from "../Sidebar";
 import { ALL_SHAPES, shapeInfo } from "@/lib/diagram/shapes";
+import { labelPlaceInfo } from "@/lib/diagram/layout/labelPlace";
 import { readableTextOn } from "@/lib/diagram/palette";
 import { LINE_ENDS, lineEnds, withLineEnd } from "@/lib/diagram/lineEnds";
 import { DEFAULT_FONT_SIZE } from "../canvas/nodes/TextNode";
@@ -466,6 +468,53 @@ function ContainerStyleControls({
   );
 }
 
+/** The places as they lie round and in the shape: five across and five down, the corners left empty. */
+const PLACE_GRID: (LabelPlace | null)[] = [
+  null, null, "outside-top", null, null,
+  null, "top-left", "top", "top-right", null,
+  "outside-left", "left", "center", "right", "outside-right",
+  null, "bottom-left", "bottom", "bottom-right", null,
+  null, null, "outside-bottom", null, null,
+];
+
+/** Where the name goes in or beside the shape (Visio's text block), picked on a small map of it. */
+function LabelPlacePicker({ data, onChange }: { data: BlockNodeData; onChange: (patch: BlockTextStyle) => void }) {
+  const current = labelPlaceInfo(data.labelPlace);
+  return (
+    <div className={FIELD_LABEL}>
+      Text position
+      <div className="flex items-center gap-3">
+        <div role="group" aria-label="Text position" className="relative grid w-30 shrink-0 grid-cols-5">
+          {/* The shape: the nine places in the middle are inside it. */}
+          <span aria-hidden className="pointer-events-none absolute inset-6 rounded border border-zinc-400 dark:border-zinc-500" />
+          {PLACE_GRID.map((place, index) => {
+            if (!place) return <span key={index} className="h-6 w-6" />;
+            const { label } = labelPlaceInfo(place);
+            const on = place === current.value;
+            return (
+              <button
+                key={place}
+                type="button"
+                aria-pressed={on}
+                aria-label={label}
+                title={label}
+                className="group flex h-6 min-h-0 w-6 items-center justify-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                onClick={() => onChange({ labelPlace: place === "center" ? undefined : place, labelOffset: undefined })}
+              >
+                <span className={`rounded-sm ${on ? "h-2 w-4 bg-blue-600 dark:bg-blue-400" : "h-1 w-2.5 bg-zinc-300 group-hover:bg-zinc-500 dark:bg-zinc-600"}`} />
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-[11px] font-normal text-zinc-400">
+          {current.label}
+          {data.labelOffset ? ", moved" : ""}. Or drag the yellow handle by the name on the canvas.
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /**
  * A component's text and outline (Visio's Font and Line), and turning it a quarter: for one component, or every
  * selected one (`ids`), showing the first one's values.
@@ -516,6 +565,7 @@ function BlockStyleControls({ ids, data, fill }: { ids: string[]; data: BlockNod
           </button>
         )}
       </div>
+      <LabelPlacePicker data={data} onChange={set} />
       <div className={FIELD_LABEL}>
         Outline
         <div className="flex items-center gap-2">
@@ -1173,7 +1223,7 @@ function ConnectionPanel({ edge, action }: { edge: DiagramEdge; action?: ReactNo
         </span>
         {(edge.bend || edge.runs || edge.endRuns || edge.labelOffset) && (
           <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={ACTION_BUTTON} onClick={() => updateConnection(edge.id, { bend: undefined, runs: undefined, endRuns: undefined, labelOffset: undefined })}>
+            <button type="button" className={ACTION_BUTTON} onClick={() => updateConnection(edge.id, { bend: undefined, runs: undefined, endRuns: undefined, runsShape: undefined, labelOffset: undefined })}>
               Reset line
             </button>
           </div>

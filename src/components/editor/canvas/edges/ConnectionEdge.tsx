@@ -5,8 +5,10 @@ import { BaseEdge, EdgeLabelRenderer, EdgeText, Position as Side, useReactFlow, 
 import { EdgeCommentMarker } from "../nodes/CommentMarker";
 import { connectionPath, type EdgeMarks, type FlowEdge, type FlowNode } from "@/lib/diagram/layout/flowAdapter";
 import { markShapes } from "@/lib/diagram/lineEnds";
-import { lineHits, moveMiddleRun, roundedPath, routeAround, samplePath } from "@/lib/diagram/layout/avoid";
-import { applyEndRuns, applyRuns, followRun, movableRuns, runsBetween, snapRun, stepCorners } from "@/lib/diagram/layout/runs";
+import { moveMiddleRun, pathBlocked, roundedPath, routeAround, samplePath } from "@/lib/diagram/layout/avoid";
+import { findGlue, type Glue } from "@/lib/diagram/layout/glue";
+import { glueBoxes, gluedLine, type GluedLine } from "./glueTargets";
+import { applyEndRuns, applyRuns, followRun, lineShapeKey, movableRuns, runsBetween, runsFit, snapRun, stepCorners } from "@/lib/diagram/layout/runs";
 import { getActiveSection, selectedEdgeIdsOf, useDiagramStore } from "@/lib/diagram/store";
 import { suggestConnectionSides } from "@/lib/diagram/layout/layout";
 import { useHoppedPath } from "./drawnLines";
@@ -126,6 +128,14 @@ function CaptionEditor({ id, x, y }: { id: string; x: number; y: number }) {
 /** Whole pixels, like every other move on the canvas, so a line's middle can be put exactly where it's wanted. */
 const snap = (value: number) => Math.round(value);
 
+/**
+ * Lines that went around a component last time they were drawn, by id. Such a line goes back to its usual path only
+ * once that path clears the components by `ROUTE_KEEP` (canvas px), so a box dragged along the edge of a line doesn't
+ * flip it between the two routes pixel by pixel.
+ */
+const routedLines = new Set<string>();
+const ROUTE_KEEP = 12;
+
 /** How far (screen px) the pointer must move before pressing on a line becomes dragging it, so a click still just selects. */
 const DRAG_THRESHOLD = 3;
 
@@ -137,10 +147,6 @@ function outward(side: Side): Position {
   return { x: 0, y: 1 };
 }
 
-/** How far (screen px) a dragged end catches a box's dot, as when drawing a line (`connectionRadius`). */
-const CATCH_RADIUS = 36;
-/** How close (screen px) to a box's side a dragged end glues to that point of the side. */
-const SIDE_REACH = 10;
 /** Half a handle's size on screen, kept between a handle and the caption. */
 const HANDLE_ROOM = 12;
 
@@ -152,14 +158,17 @@ const HANDLE_Z = 1001;
 /** How far out from the box (screen px) an end's handle sits, so it isn't under the box's own dot. */
 const END_HANDLE_OUT = 10;
 
-/** What a dragged end would join if let go now: a box's dot, or a box itself (then both ends face each other). */
+/**
+ * What a dragged end would join if let go now (`findGlue`): a box's dot, a point on its edge, or the box itself
+ * (then both ends go to the sides that face each other), with the line as it will then be drawn.
+ */
 interface EndCatch {
   nodeId: string;
+  kind: Glue["kind"];
   side: ConnectionSide | null;
-  /** Where along `side` it joins, 0–1, when it's dropped on the side away from its middle dot (Visio's glue to a point). */
+  /** Where along `side` it joins, 0–1, when it isn't the middle (Visio's glue to shape geometry). */
   along?: number;
-  /** Where the line would end, in canvas coordinates. */
-  at: Position;
+  line: GluedLine;
 }
 
 /** An end of a line being dragged to another box or side. */
@@ -325,7 +334,8 @@ function ConnectionEdgeComponent({
   });
 
   const bend = data?.bend;
-  const runs = data?.runs;
+  const storedRuns = data?.runs;
+  const runsShape = data?.runsShape;
   const shape = data?.shape ?? "step";
   // Lines that would lie on top of each other are drawn side by side (see parallelShifts); an end glued to a point
   // along its side is drawn there instead.
@@ -359,7 +369,7 @@ function ConnectionEdgeComponent({
     ),
   );
   const splicing = useSplice((state) => state.edgeId === id);
-  const endRuns = data?.endRuns;
+  const storedEndRuns = data?.endRuns;
   const labelOffset = data?.labelOffset;
   const zoom = useStore((state) => state.transform[2]);
   /**
@@ -368,7 +378,7 @@ function ConnectionEdgeComponent({
    * the first and last runs moved too, and `at` where each run of `points` starts in it. Curved and straight lines
    * have none of these.
    */
-  const { path, labelX, labelY, base, points, drawn } = useMemo(() => {
+  const { path, labelX, labelY, base, points, drawn, fits, lineKey } = useMemo(() => {
     const ends = {
       sourceX: sourceX + (shift?.source.x ?? 0),
       sourceY: sourceY + (shift?.source.y ?? 0),
@@ -377,7 +387,7 @@ function ConnectionEdgeComponent({
       targetY: targetY + (shift?.target.y ?? 0),
       targetPosition,
     };
-    const plain = (line: { path: string; labelX: number; labelY: number }) => ({ ...line, base: null, points: null, drawn: null });
+    const plain = (line: { path: string; labelX: number; labelY: number }) => ({ ...line, base: null, points: null, drawn: null, fits: false, lineKey: "" });
     // A straight line stays straight.
     if (shape === "straight") return plain(connectionPath(ends, shape, bend));
     // Any other line whose usual path would cross a component goes around it: in right angles, or with soft corners
@@ -385,8 +395,10 @@ function ConnectionEdgeComponent({
     // routed line moves that line rather than switching back to the usual one.
     const usual = connectionPath(ends, shape);
     const obstacles = readBoxes(nearby);
+    // Going around already: it keeps doing so until its usual path is clearly free (see `routedLines`).
+    const blocked = pathBlocked(samplePath(usual.path), obstacles, routedLines.has(id), ROUTE_KEEP);
     const route =
-      obstacles.length && lineHits(samplePath(usual.path), obstacles)
+      blocked
         ? routeAround(
             {
               source: { x: ends.sourceX, y: ends.sourceY },
@@ -397,8 +409,15 @@ function ConnectionEdgeComponent({
             obstacles,
           )
         : null;
+    if (route) routedLines.add(id);
+    else routedLines.delete(id);
     const lined = route ?? (shape === "step" ? stepCorners(usual.path) : null);
     if (!lined) return plain(connectionPath(ends, shape, bend));
+    // Runs moved by hand apply only to the shape of line they were made for; otherwise it's drawn as usual.
+    const lineKey = lineShapeKey(lined);
+    const fits = runsFit(lined, storedRuns, runsShape);
+    const runs = fits ? storedRuns : undefined;
+    const endRuns = fits ? storedEndRuns : undefined;
     const radius = shape === "curved" ? 28 : 5;
 
     // The inner runs: moved by hand (the label goes in the middle of the middle run), or a routed line perhaps with
@@ -420,7 +439,7 @@ function ConnectionEdgeComponent({
     if (out.points.length !== inner.points.length) {
       // The caption stays where it was on its run, which may have moved with it.
       const label = followRun(inner.points, { x: inner.labelX, y: inner.labelY }, out);
-      return { path: roundedPath(out.points, radius).path, labelX: label.x, labelY: label.y, base: lined, points: inner.points, drawn: out };
+      return { path: roundedPath(out.points, radius).path, labelX: label.x, labelY: label.y, base: lined, points: inner.points, drawn: out, fits, lineKey };
     }
     return {
       path: inner.path ?? roundedPath(inner.points, radius).path,
@@ -429,8 +448,15 @@ function ConnectionEdgeComponent({
       base: lined,
       points: inner.points,
       drawn: out,
+      fits,
+      lineKey,
     };
-  }, [sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, shift, shape, bend, runs, endRuns, nearby]);
+  }, [id, sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, shift, shape, bend, storedRuns, storedEndRuns, runsShape, nearby]);
+  // A deleted line's note goes with it.
+  useEffect(() => () => void routedLines.delete(id), [id]);
+  // What's drawn: the moved runs when they fit the line as it's routed now.
+  const runs = fits ? storedRuns : undefined;
+  const endRuns = fits ? storedEndRuns : undefined;
 
   // Every line is shared so lines can hop where they cross (`HoppedEdge`): by its corners, or, for a curve, by
   // points along it. Curves are only hopped over.
@@ -539,7 +565,7 @@ function ConnectionEdgeComponent({
     const together = current.group ? { coalesceKey: current.group } : undefined;
     const point = screenToFlowPosition({ x: event.clientX, y: event.clientY });
     if (current.kind === "end") {
-      setEndDrag({ end: current.end, pointer: point, caught: catchEnd(event, current.end) });
+      setEndDrag({ end: current.end, pointer: point, caught: catchEnd(point, current.end) });
       return;
     }
     if (current.kind === "label") {
@@ -605,57 +631,24 @@ function ConnectionEdgeComponent({
   }
 
   /**
-   * What a dragged end would join where the pointer is: the nearest dot of another box within reach, or else the box
-   * under the pointer. Never the box at the line's other end, nor a text box.
+   * What a dragged end would join where the pointer is, Visio's way (`findGlue`): a dot only when the pointer is on
+   * it, a point of an edge when it's on the edge, the box when it's inside it; otherwise nothing, and the end just
+   * follows the pointer. Never the box at the line's other end, nor a text box. `point` is in canvas coordinates.
    */
-  function catchEnd(event: ReactPointerEvent<Element>, end: "source" | "target"): EndCatch | null {
+  function catchEnd(point: Position, end: "source" | "target"): EndCatch | null {
     const fixed = end === "source" ? target : source;
-    const flow = (event.currentTarget as Element).closest(".react-flow");
-    if (!flow) return null;
-    // Close to a box's side, it glues to that point of it, in eighths so lines line up; halfway is the side's dot.
-    for (const element of flow.querySelectorAll<HTMLElement>(".react-flow__node")) {
-      const nodeId = element.dataset.id;
-      if (!nodeId || nodeId === fixed || element.classList.contains("react-flow__node-text")) continue;
-      const box = element.getBoundingClientRect();
-      const sides: { side: ConnectionSide; gap: number; along: number }[] = [
-        { side: "top", gap: Math.abs(event.clientY - box.top), along: (event.clientX - box.left) / box.width },
-        { side: "bottom", gap: Math.abs(event.clientY - box.bottom), along: (event.clientX - box.left) / box.width },
-        { side: "left", gap: Math.abs(event.clientX - box.left), along: (event.clientY - box.top) / box.height },
-        { side: "right", gap: Math.abs(event.clientX - box.right), along: (event.clientY - box.top) / box.height },
-      ];
-      const near = sides.filter((candidate) => candidate.gap <= SIDE_REACH && candidate.along > 0.04 && candidate.along < 0.96).sort((a, b) => a.gap - b.gap)[0];
-      if (!near) continue;
-      const along = Math.min(1, Math.max(0, Math.round(near.along * 8) / 8));
-      const horizontal = near.side === "top" || near.side === "bottom";
-      const point = horizontal
-        ? { x: box.left + along * box.width, y: near.side === "top" ? box.top : box.bottom }
-        : { x: near.side === "left" ? box.left : box.right, y: box.top + along * box.height };
-      return { nodeId, side: near.side, at: screenToFlowPosition(point), ...(along !== 0.5 ? { along } : {}) };
-    }
-    let best: EndCatch | null = null;
-    let distance = CATCH_RADIUS;
-    for (const handle of flow.querySelectorAll<HTMLElement>(".react-flow__node .react-flow__handle")) {
-      const nodeId = handle.dataset.nodeid;
-      const side = handle.dataset.handleid as ConnectionSide | undefined;
-      if (!nodeId || !side || nodeId === fixed) continue;
-      const box = handle.getBoundingClientRect();
-      const centre = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-      const gap = Math.hypot(centre.x - event.clientX, centre.y - event.clientY);
-      if (gap <= distance) {
-        distance = gap;
-        best = { nodeId, side, at: screenToFlowPosition(centre) };
-      }
-    }
-    if (best) return best;
-    const under = document
-      .elementsFromPoint(event.clientX, event.clientY)
-      .map((element) => element.closest<HTMLElement>(".react-flow__node"))
-      .find((element) => element && element.dataset.id !== fixed && !element.classList.contains("react-flow__node-text"));
-    return under?.dataset.id ? { nodeId: under.dataset.id, side: null, at: screenToFlowPosition({ x: event.clientX, y: event.clientY }) } : null;
+    const { nodeLookup } = flowStore.getState();
+    const boxes = glueBoxes(nodeLookup, [fixed]);
+    const glue = findGlue(point, boxes, zoom);
+    if (!glue) return null;
+    const fixedNode = nodeLookup.get(fixed);
+    const [fixedBox] = fixedNode ? glueBoxes(new Map([[fixed, fixedNode]])) : [];
+    const line = gluedLine(glue, boxes, fixedBox, end);
+    return line ? { nodeId: glue.nodeId, kind: glue.kind, side: glue.side, ...(glue.along !== undefined ? { along: glue.along } : {}), line } : null;
   }
 
   /** Moves the end to what it caught: onto that dot, or, dropped on a box, onto the sides that face each other. */
-  function finishEnd(end: "source" | "target", caught: EndCatch) {
+  function finishEnd(end: "source" | "target", caught: Pick<EndCatch, "nodeId" | "side" | "along">) {
     const nextSource = end === "source" ? caught.nodeId : source;
     const nextTarget = end === "target" ? caught.nodeId : target;
     const kept = {
@@ -677,21 +670,30 @@ function ConnectionEdgeComponent({
     if (!unchanged) reconnectConnection(id, { source: nextSource, target: nextTarget, ...sides });
   }
 
-  /** Puts a run `offset` from where it's drawn by default, given the line's other offsets. */
+  /**
+   * Puts a run `offset` from where it's drawn by default, given the line's other offsets. Both lists are written with
+   * the shape of line they're for (`runsShape`), so offsets kept from another shape can't come back over them.
+   */
   function setOffset(handle: RunHandle, offset: number, inners: number[], ends: [number, number], options?: { coalesceKey: string }) {
-    if (handle.which === "inner") {
-      const next = [...inners];
-      next[handle.k] = offset;
-      if (next.some((value, n) => value !== (runs?.[n] ?? 0)) || bend) {
-        updateConnection(id, { runs: next.some(Boolean) ? next : undefined, bend: undefined }, options);
-      }
-      return;
-    }
-    const next: [number, number] = [...ends];
-    next[handle.which === "first" ? 0 : 1] = offset;
-    if (next[0] !== (endRuns?.[0] ?? 0) || next[1] !== (endRuns?.[1] ?? 0)) {
-      updateConnection(id, { endRuns: next[0] || next[1] ? next : undefined }, options);
-    }
+    const nextRuns = [...inners];
+    const nextEnds: [number, number] = [...ends];
+    if (handle.which === "inner") nextRuns[handle.k] = offset;
+    else nextEnds[handle.which === "first" ? 0 : 1] = offset;
+    const sameRuns = nextRuns.every((value, n) => value === (runs?.[n] ?? 0)) && (runs?.length ?? 0) <= nextRuns.length;
+    const sameEnds = nextEnds[0] === (endRuns?.[0] ?? 0) && nextEnds[1] === (endRuns?.[1] ?? 0);
+    if (sameRuns && sameEnds && !bend && (fits || (!nextRuns.some(Boolean) && !nextEnds.some(Boolean)))) return;
+    const anyRuns = nextRuns.some(Boolean);
+    const anyEnds = nextEnds.some(Boolean);
+    updateConnection(
+      id,
+      {
+        runs: anyRuns ? nextRuns : undefined,
+        endRuns: anyEnds ? nextEnds : undefined,
+        runsShape: anyRuns || anyEnds ? lineKey : undefined,
+        bend: undefined,
+      },
+      options,
+    );
   }
 
   /**
@@ -706,12 +708,12 @@ function ConnectionEdgeComponent({
     event.stopPropagation();
     const own = end === "source" ? source : target;
     if (!event.altKey) {
-      finishEnd(end, { nodeId: own, side, at: { x: 0, y: 0 } });
+      finishEnd(end, { nodeId: own, side });
       return;
     }
     const boxes = componentBoxes(flowStore.getState().nodes as FlowNode[]);
     const next = nextComponent(boxes, own, end === "source" ? target : source, side);
-    if (next) finishEnd(end, { nodeId: next, side: null, at: { x: 0, y: 0 } });
+    if (next) finishEnd(end, { nodeId: next, side: null });
   }
 
   /** A focused bar moves its run with the arrow keys across it: 1 px, or 10 with Shift, like a box. */
@@ -787,15 +789,17 @@ function ConnectionEdgeComponent({
   // While an end is dragged, the line it will become: from the end that stays to the dot or box it would join.
   const preview = (() => {
     if (!endDrag) return null;
-    const fixed = lineEnds[endDrag.end === "source" ? 1 : 0];
-    const free = endDrag.caught?.at ?? endDrag.pointer;
-    const freeSide = endDrag.caught?.side ? (endDrag.caught.side as Side) : endDrag.end === "source" ? sourcePosition : targetPosition;
-    const fixedSide = endDrag.end === "source" ? targetPosition : sourcePosition;
+    const caught = endDrag.caught?.line;
+    // Shape glue moves the other end too, onto the side facing the box, as letting go will.
+    const fixed = caught?.fixed?.at ?? lineEnds[endDrag.end === "source" ? 1 : 0];
+    const free = caught?.free.at ?? endDrag.pointer;
+    const freeSide = caught?.free.side ? (caught.free.side as Side) : endDrag.end === "source" ? sourcePosition : targetPosition;
+    const fixedSide = caught?.fixed ? (caught.fixed.side as Side) : endDrag.end === "source" ? targetPosition : sourcePosition;
     const ends =
       endDrag.end === "source"
         ? { sourceX: free.x, sourceY: free.y, sourcePosition: freeSide, targetX: fixed.x, targetY: fixed.y, targetPosition: fixedSide }
         : { sourceX: fixed.x, sourceY: fixed.y, sourcePosition: fixedSide, targetX: free.x, targetY: free.y, targetPosition: freeSide };
-    return { path: connectionPath(ends, shape).path, caught: endDrag.caught, free };
+    return { path: connectionPath(ends, shape).path, caught: endDrag.caught, free, box: caught?.box };
   })();
 
   return (
@@ -874,8 +878,32 @@ function ConnectionEdgeComponent({
       )}
       {preview && (
         <g className="bb-end-preview" aria-hidden>
+          {/* The box it would glue to, outlined as Visio does: the whole box for shape glue, with a point for the rest. */}
+          {preview.box && (
+            <rect
+              x={preview.box.x - 3 / zoom}
+              y={preview.box.y - 3 / zoom}
+              width={preview.box.width + 6 / zoom}
+              height={preview.box.height + 6 / zoom}
+              rx={4 / zoom}
+              fill="none"
+              stroke="#2563eb"
+              strokeWidth={(preview.caught?.kind === "shape" ? 2.5 : 1.5) / zoom}
+              strokeDasharray={preview.caught?.kind === "shape" ? undefined : `${4 / zoom} ${3 / zoom}`}
+            />
+          )}
           <path d={preview.path} fill="none" stroke="#2563eb" strokeWidth={2} strokeDasharray={preview.caught ? undefined : "6 4"} />
-          {preview.caught && <circle cx={preview.free.x} cy={preview.free.y} r={5 / zoom} fill="#2563eb" stroke="#ffffff" strokeWidth={2 / zoom} />}
+          {preview.caught && preview.caught.kind !== "shape" && (
+            <rect
+              x={preview.free.x - 4.5 / zoom}
+              y={preview.free.y - 4.5 / zoom}
+              width={9 / zoom}
+              height={9 / zoom}
+              fill="#2563eb"
+              stroke="#ffffff"
+              strokeWidth={1.5 / zoom}
+            />
+          )}
         </g>
       )}
       <EdgeCommentMarker id={id} x={captionX} y={captionY} />
@@ -931,7 +959,7 @@ function ConnectionEdgeComponent({
               onKeyDown={(event) => nudge(event, handle)}
               onDoubleClick={(event) => {
                 event.stopPropagation();
-                updateConnection(id, { runs: undefined, bend: undefined, endRuns: undefined, labelOffset: undefined });
+                updateConnection(id, { runs: undefined, bend: undefined, endRuns: undefined, runsShape: undefined, labelOffset: undefined });
               }}
             >
               {/* A short bar along the run: it moves across it. */}
@@ -959,7 +987,7 @@ function ConnectionEdgeComponent({
             onPointerCancel={finishDrag}
             onDoubleClick={(event) => {
               event.stopPropagation();
-              updateConnection(id, { bend: undefined, endRuns: undefined, labelOffset: undefined });
+              updateConnection(id, { bend: undefined, endRuns: undefined, runsShape: undefined, labelOffset: undefined });
             }}
           >
             <span

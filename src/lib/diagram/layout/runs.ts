@@ -54,6 +54,20 @@ export function movableRuns(points: readonly Position[]): number[] {
 /** Whether run `i` is sideways (it moves up and down) rather than upright (it moves left and right). */
 export const isSideways = (points: readonly Position[], i: number) => same(points[i].y, points[i + 1].y);
 
+/** A line's shape as its runs in order, across (h) or up and down (v): "hvh" for a right-angled line with one bend. */
+export function lineShapeKey(points: readonly Position[]): string {
+  return points.slice(1).map((_, i) => (isSideways(points, i) ? "h" : "v")).join("");
+}
+
+/**
+ * Whether moved runs fit the line as it's routed now: made for this shape (`runsShape`), or, from older files
+ * without one, as many as the line has.
+ */
+export function runsFit(points: readonly Position[], runs: readonly number[] | undefined, runsShape: string | undefined): boolean {
+  if (runsShape) return runsShape === lineShapeKey(points);
+  return !runs?.length || runs.length === movableRuns(points).length;
+}
+
 /** The line with each movable run moved by its offset in `runs`; runs without one stay where they are. */
 export function applyRuns(points: readonly Position[], runs?: readonly number[]): Position[] {
   const moved = points.map((point) => ({ ...point }));

@@ -1,8 +1,9 @@
 import { createZip } from "@/lib/editor/zip";
 import { absolutePosition, suggestConnectionSides } from "../layout/layout";
+import { OUTSIDE_LABEL_WIDTH, labelCentre, labelPlaceInfo } from "../layout/labelPlace";
 import { freeLineEnds } from "../freeLine";
 import { lineEnds } from "../lineEnds";
-import type { BlockShape, ConnectionSide, ConnectionWeight, Diagram, DiagramEdge, DiagramNode, LineEndMark, Position } from "../types";
+import type { BlockNodeData, BlockShape, ConnectionSide, ConnectionWeight, Diagram, DiagramEdge, DiagramNode, LineEndMark, Position } from "../types";
 
 /**
  * Writes the diagram as a Visio drawing (.vsdx), the reverse of `importVisio`: a page per architecture tab and one
@@ -270,6 +271,43 @@ function paragraphXml(align: "left" | "center" | "right"): string {
   return `<Section N="Paragraph"><Row IX="0">${cell("HorzAlign", align === "left" ? 0 : align === "right" ? 2 : 1)}</Row></Section>`;
 }
 
+const TEXT_ACROSS = { start: "left", middle: "center", end: "right" } as const;
+/** A name beside the shape is set against it: one to the left ends at it, one above sits on it. */
+const OPPOSITE = { start: "end", middle: "middle", end: "start" } as const;
+const TEXT_DOWN = { start: 0, middle: 1, end: 2 } as const;
+
+/**
+ * Where a component's name goes, as Visio's text block (the Txt cells). The usual middle needs only the alignment. A
+ * placed name in a turned shape has its block turned back, so it's upright and where it is here.
+ */
+function textBlockXml(data: BlockNodeData, box: { width: number; height: number }, w: number, h: number, lines: number): string {
+  const place = labelPlaceInfo(data.labelPlace);
+  const vertical = cell("VerticalAlign", TEXT_DOWN[place.outside ? OPPOSITE[place.y] : place.y]);
+  if (!data.labelPlace && !data.labelOffset) return vertical;
+  // Inside, the block is the whole shape and the alignment does the rest; beside it, room for the text.
+  const above = place.outside === "top" || place.outside === "bottom";
+  const size = !place.outside
+    ? { width: box.width, height: box.height }
+    : { width: above ? Math.max(box.width, OUTSIDE_LABEL_WIDTH) : OUTSIDE_LABEL_WIDTH, height: Math.ceil(lines * (data.fontSize ?? 12) * 1.25 + 12) };
+  const centre = place.outside ? labelCentre(place.value, box, size) : { x: box.width / 2, y: box.height / 2 };
+  // From the shape's middle, y up, then into the shape's own turned axes.
+  const x = (centre.x + (data.labelOffset?.x ?? 0) - box.width / 2) / SCALE;
+  const y = -(centre.y + (data.labelOffset?.y ?? 0) - box.height / 2) / SCALE;
+  const turn = ((data.rotation ?? 0) * Math.PI) / 180;
+  const tw = size.width / SCALE;
+  const th = size.height / SCALE;
+  return [
+    vertical,
+    cell("TxtPinX", w / 2 + x * Math.cos(turn) - y * Math.sin(turn)),
+    cell("TxtPinY", h / 2 + x * Math.sin(turn) + y * Math.cos(turn)),
+    cell("TxtWidth", tw),
+    cell("TxtHeight", th),
+    cell("TxtLocPinX", tw / 2, { f: "TxtWidth*0.5" }),
+    cell("TxtLocPinY", th / 2, { f: "TxtHeight*0.5" }),
+    cell("TxtAngle", turn),
+  ].join("");
+}
+
 const textXml = (text: string) => (text ? `<Text>${xmlText(text)}</Text>` : "");
 
 function buildPage(diagram: Diagram, source: PageSource, pageOf: (componentId: string) => string | undefined): PageOut {
@@ -421,10 +459,11 @@ function buildPage(diagram: Diagram, source: PageSource, pageOf: (componentId: s
       ...(data.link ? [{ description: "Link", address: data.link }] : []),
       ...(internal ? [{ description: "Internal design", page: internal }] : []),
     ];
+    const align = labelPlaceInfo(data.labelPlace);
     const label = diagram.showTechnology !== false && data.technology ? `${data.label}\n${data.technology}` : data.label;
     shapes.push(
-      `<Shape ID="${id}" Type="Shape" LineStyle="0" FillStyle="0" TextStyle="0">${place}${look.join("")}${rounding}${cell("VerticalAlign", 1)}${common(node)}` +
-        `${characterXml({ size: data.fontSize, color: data.textColor, bold: data.bold, italic: data.italic })}${paragraphXml("center")}` +
+      `<Shape ID="${id}" Type="Shape" LineStyle="0" FillStyle="0" TextStyle="0">${place}${look.join("")}${rounding}${textBlockXml(data, box, w, h, label.split("\n").length)}${common(node)}` +
+        `${characterXml({ size: data.fontSize, color: data.textColor, bold: data.bold, italic: data.italic })}${paragraphXml(TEXT_ACROSS[align.outside ? OPPOSITE[align.x] : align.x])}` +
         `<Section N="User"><Row N="BBShape">${cell("Value", shape, { u: "STR" })}</Row></Section>${shapeDataXml(rows)}${hyperlinksXml(links)}` +
         `${geometryXml(shapeGeometry(shape), w, h)}${textXml(label)}</Shape>`,
     );

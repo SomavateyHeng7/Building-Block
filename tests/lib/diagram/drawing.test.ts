@@ -171,6 +171,34 @@ describe("basic shapes, rotation, text and outline", () => {
   });
 });
 
+describe("where a component's name goes (Visio's text block)", () => {
+  it("is set in one step, undone, kept in files and painted onto others", () => {
+    store().addBlock({ x: 0, y: 0 });
+    const a = store().selectedNodeIds[0];
+    store().updateBlockStyle([a], { labelPlace: "outside-bottom", labelOffset: { x: 4, y: 10 } });
+    expect(nodeOf(a).data).toMatchObject({ labelPlace: "outside-bottom", labelOffset: { x: 4, y: 10 } });
+
+    const reread = (look: object) => {
+      const saved = JSON.parse(JSON.stringify(store().diagram));
+      Object.assign(saved.sections[0].nodes[0].data, look);
+      return parseDiagram(saved).diagram.sections[0].nodes[0].data;
+    };
+    expect(reread({})).toMatchObject({ labelPlace: "outside-bottom", labelOffset: { x: 4, y: 10 } });
+    const odd = reread({ labelPlace: "sideways", labelOffset: { x: "far" } });
+    expect(odd).not.toHaveProperty("labelPlace");
+    expect(odd).not.toHaveProperty("labelOffset");
+    expect(reread({ labelPlace: "center" })).not.toHaveProperty("labelPlace");
+
+    store().addBlock({ x: 300, y: 0 });
+    const b = store().selectedNodeIds[0];
+    expect(paintNode(nodeOf(b), styleOfNode(nodeOf(a))).data).toMatchObject({ labelPlace: "outside-bottom" });
+    store().updateBlockStyle([a], { labelPlace: undefined, labelOffset: undefined });
+    expect(nodeOf(a).data).not.toHaveProperty("labelPlace");
+    store().undo();
+    expect(nodeOf(a).data).toMatchObject({ labelPlace: "outside-bottom" });
+  });
+});
+
 describe("free lines (Visio's Line tool)", () => {
   it("is a box drawn corner to corner, made from its two ends whichever way it's pulled", () => {
     expect(freeLineBox({ x: 100, y: 100 }, { x: 300, y: 200 })).toEqual({

@@ -3,6 +3,7 @@ import { MAX_RULES, MAX_RULE_CONNECTIONS, MAX_RULE_PROTOCOLS } from "./features/
 import { isCustomIconKey, parseCustomIcons } from "./features/customIcons";
 import { DEFAULT_LEGEND } from "./features/defaultLegend";
 import { createBlankSection, createId } from "./factory";
+import { LABEL_PLACES } from "./layout/labelPlace";
 import { parentsFirst } from "./layout/layout";
 import { MAX_EDGES, MAX_NAME_LENGTH, MAX_NODES, MAX_PARTICIPANTS, MAX_SECTIONS, MAX_STEPS, MAX_TEXT_LENGTH } from "./limits";
 import { parseBranding } from "./export/branding";
@@ -176,6 +177,14 @@ function parseBlockStyle(data: Raw): BlockTextStyle & { rotation?: ShapeRotation
   if (data.bold === true) style.bold = true;
   if (data.italic === true) style.italic = true;
   if (rotation) style.rotation = rotation;
+  // The middle is the default, so it isn't kept.
+  const labelPlace = oneOf(data.labelPlace, LABEL_PLACES.map((place) => place.value));
+  if (labelPlace && labelPlace !== "center") style.labelPlace = labelPlace;
+  const offset = isObject(data.labelOffset) ? { x: finite(data.labelOffset.x), y: finite(data.labelOffset.y) } : undefined;
+  if (offset?.x !== undefined && offset.y !== undefined) {
+    const labelOffset = { x: Math.round(clamp(offset.x, MAX_SIZE)), y: Math.round(clamp(offset.y, MAX_SIZE)) };
+    if (labelOffset.x || labelOffset.y) style.labelOffset = labelOffset;
+  }
   return style;
 }
 
@@ -504,6 +513,7 @@ function parseEdges(raw: unknown, nodes: DiagramNode[], name: string, fixes: str
     if (labelOffset?.x !== undefined && labelOffset.y !== undefined && (labelOffset.x || labelOffset.y)) {
       edge.labelOffset = { x: Math.round(clamp(labelOffset.x, MAX_COORDINATE)), y: Math.round(clamp(labelOffset.y, MAX_COORDINATE)) };
     }
+    if (typeof item.runsShape === "string" && /^[hv]{1,40}$/.test(item.runsShape)) edge.runsShape = item.runsShape;
     if (Array.isArray(item.endRuns) && item.endRuns.length === 2) {
       const ends = item.endRuns.map((value) => Math.round(clamp(finite(value) ?? 0, MAX_COORDINATE)));
       if (ends.some((value) => value)) edge.endRuns = [ends[0], ends[1]];

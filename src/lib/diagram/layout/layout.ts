@@ -137,14 +137,29 @@ export function suggestConnectionSides(
   return facingSides({ ...absolutePosition(source, nodes), ...source.size }, { ...absolutePosition(target, nodes), ...target.size });
 }
 
-/** The sides of two boxes (in canvas coordinates) that face each other: across when further apart across than down. */
+/**
+ * How much further apart the other way two boxes must be before a line already on facing sides turns to the other
+ * pair (across ↔ up and down): without it, near the diagonal a one-pixel move flips the line back and forth.
+ */
+export const SIDE_HYSTERESIS = 1.25;
+
+/**
+ * The sides of two boxes (in canvas coordinates) that face each other: across when further apart across than down.
+ * Given the sides a line is on now (`current`), it stays across, or up and down, until the other way is clearly
+ * further (`SIDE_HYSTERESIS`), as Visio's dynamic glue does; which of the pair faces which still follows the boxes.
+ */
 export function facingSides(
   from: Position & Size,
   to: Position & Size,
+  current?: { sourceSide?: ConnectionSide; targetSide?: ConnectionSide },
 ): { sourceSide: ConnectionSide; targetSide: ConnectionSide } {
   const dx = to.x + to.width / 2 - (from.x + from.width / 2);
   const dy = to.y + to.height / 2 - (from.y + from.height / 2);
-  if (Math.abs(dx) >= Math.abs(dy)) {
+  const across = (side?: ConnectionSide) => side === "left" || side === "right";
+  const wasAcross = current?.sourceSide && current.targetSide && across(current.sourceSide) === across(current.targetSide) ? across(current.sourceSide) : undefined;
+  const goAcross =
+    wasAcross === true ? Math.abs(dy) <= Math.abs(dx) * SIDE_HYSTERESIS : wasAcross === false ? Math.abs(dx) > Math.abs(dy) * SIDE_HYSTERESIS : Math.abs(dx) >= Math.abs(dy);
+  if (goAcross) {
     return dx >= 0 ? { sourceSide: "right", targetSide: "left" } : { sourceSide: "left", targetSide: "right" };
   }
   return dy >= 0 ? { sourceSide: "bottom", targetSide: "top" } : { sourceSide: "top", targetSide: "bottom" };

@@ -186,6 +186,18 @@ function simplify(points: Position[]): Position[] {
   return out;
 }
 
+/**
+ * Whether a line's usual path is in the way of the components, so it should go around them. A line already going
+ * around (`routed`) counts as blocked until its path clears every component by `keep` px: dragging a box along the
+ * edge of a line then doesn't flip it between the two routes pixel by pixel.
+ */
+export function pathBlocked(points: readonly Position[], obstacles: readonly Rect[], routed: boolean, keep: number): boolean {
+  if (!obstacles.length) return false;
+  const margin = routed ? keep : 0;
+  const boxes = margin ? obstacles.map((box) => ({ x: box.x - margin, y: box.y - margin, width: box.width + 2 * margin, height: box.height + 2 * margin })) : obstacles;
+  return lineHits(points, boxes);
+}
+
 export interface RouteEnds {
   source: Position;
   sourceSide: ConnectionSide;

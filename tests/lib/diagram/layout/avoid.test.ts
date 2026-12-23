@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineHits, moveMiddleRun, roundedPath, routeAround, samplePath, segmentHitsRect, type Rect } from "@/lib/diagram/layout/avoid";
+import { lineHits, moveMiddleRun, pathBlocked, roundedPath, routeAround, samplePath, segmentHitsRect, type Rect } from "@/lib/diagram/layout/avoid";
 import type { Position } from "@/lib/diagram/types";
 
 const inBox = (point: Position, rect: Rect) =>
@@ -134,5 +134,27 @@ describe("moveMiddleRun", () => {
     expect(moved.points[0]).toEqual(route[0]);
     expect(moved.points[1].y).toBe(route[1].y);
     expect(moved.points.at(-1)).toEqual(route.at(-1));
+  });
+});
+
+describe("going around steadily", () => {
+  // A level line at y = 0 from x = 0 to 300, and a box whose top edge is at y = 6 (just below the line).
+  const line = [{ x: 0, y: 0 }, { x: 300, y: 0 }];
+  const box = { x: 100, y: 6, width: 80, height: 60 };
+
+  it("a line going straight only goes around once it actually crosses a box", () => {
+    expect(pathBlocked(line, [box], false, 12)).toBe(false);
+    expect(pathBlocked(line, [{ ...box, y: -10 }], false, 12)).toBe(true);
+  });
+
+  it("a line already going around keeps doing so until its path is clearly free", () => {
+    // 6 px clear: not enough to go back.
+    expect(pathBlocked(line, [box], true, 12)).toBe(true);
+    // 20 px clear: it goes back to the usual path.
+    expect(pathBlocked(line, [{ ...box, y: 20 }], true, 12)).toBe(false);
+  });
+
+  it("is never blocked with nothing near", () => {
+    expect(pathBlocked(line, [], true, 12)).toBe(false);
   });
 });
